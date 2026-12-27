@@ -54,11 +54,14 @@ test("auth 元信息：provider / refreshLead / maxConcurrency / icon / 登录�
   assert.equal(hooks.auth.icon, ICON)
   assert.equal(hooks.auth.icon, pkg.magpie.icon, "包图标与常量 ICON 必须同一份")
   assert.ok(hooks.auth.icon.startsWith("data:image/svg+xml;base64,"))
-  assert.equal(hooks.auth.methods.length, 1)
-  assert.equal(hooks.auth.methods[0].type, "oauth")
-  assert.equal(typeof hooks.auth.methods[0].authorize, "function")
-  assert.equal(typeof hooks.auth.methods[0].label, "string")
-  assert.ok(hooks.auth.methods[0].label.length > 0)
+  assert.equal(hooks.auth.methods.length, 3, "设备码 / PKCE 回调 / 凭据导入 三条登录路")
+  assert.deepEqual(hooks.auth.methods.map((m) => m.type), ["oauth", "oauth", "api"])
+  for (const method of hooks.auth.methods) {
+    assert.equal(typeof method.authorize, "function")
+    assert.equal(typeof method.label, "string")
+    assert.ok(method.label.length > 0)
+  }
+  assert.ok(Array.isArray(hooks.auth.methods[2].prompts), "凭据导入走 prompts 表单")
 })
 
 // ---------- config 静态模型 ----------

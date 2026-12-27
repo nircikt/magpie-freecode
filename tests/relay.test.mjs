@@ -8,6 +8,7 @@ import { createHash } from "node:crypto"
 import { INFERENCE_URL, RELEASE_CHANNEL_URL, MAX_CONCURRENCY } from "../src/constants.mjs"
 import { generateDpopJwk } from "../src/dpop.mjs"
 import { createRelay } from "../src/relay.mjs"
+import { _resetCooldowns } from "../src/cooldown.mjs"
 
 const enc = new TextEncoder()
 const jwk = await generateDpopJwk()
@@ -410,4 +411,79 @@ test("max_tokens 恰好等于上限、非法 JSON body 都不改写", async () =
 
 test("MAX_CONCURRENCY 从 relay 再导出（与常量一致）", () => {
   assert.equal(MAX_CONCURRENCY, 4)
+})
+
+// ---------- cache_control 与模型冷却 ----------
+
+test("cacheControl 开启：system / 最后一条消息 / 最后一个工具补 ephemeral 断点", async () => {
+  let seen
+  const relay = createRelay({
+    fetchImpl: async (_url, init) => { seen = JSON.parse(init.body); return sseRes() },
+    getAuth: async () => ({ key: "tok-1", dpopJwk: jwk, uid: "u-1" }),
+    versionState: mkState(),
+    options: { cacheControl: true },
+  })
+  const body = {
+    model: "free", max_tokens: 64,
+    system: "sys rules",
+    messages: [{ role: "user", content: "hi" }, { role: "assistant", content: [{ type: "text", text: "ok" }] }, { role: "user", content: "again" }],
+    tools: [{ name: "t1", input_schema: {} }],
+  }
+  const res = await relay(INFERENCE_URL, { method: "POST", body: JSON.stringify(body) })
+  await res.text()
+  assert.deepEqual(seen.system[0].cache_control, { type: "ephemeral" })
+  assert.equal(seen.system[0].text, "sys rules")
+  assert.deepEqual(seen.messages[2].content[0].cache_control, { type: "ephemeral" })
+  assert.deepEqual(seen.tools[0].cache_control, { type: "ephemeral" })
+})
+
+test("cacheControl 关闭时请求体原样，不多加字段", async () => {
+  let seen
+  const relay = createRelay({
+    fetchImpl: async (_url, init) => { seen = JSON.parse(init.body); return sseRes() },
+    getAuth: async () => ({ key: "tok-1", dpopJwk: jwk, uid: "u-1" }),
+    versionState: mkState(),
+  })
+  const body = { model: "free", max_tokens: 64, system: "sys", messages: [{ role: "user", content: "hi" }] }
+  await (await relay(INFERENCE_URL, { method: "POST", body: JSON.stringify(body) })).text()
+  assert.equal(seen.system, "sys")
+  assert.equal(typeof seen.messages[0].content, "string")
+})
+
+test("模型冷却：429 后同账号同模型直接短路，换模型不受影响", async () => {
+  _resetCooldowns()
+  let calls = 0
+  const relay = createRelay({
+    fetchImpl: async () => {
+      calls += 1
+      return jsonRes({ code: "model_device_rate_limited", message: "slow down" }, 429, { "retry-after": "7" })
+    },
+    getAuth: async () => ({ key: "tok-1", dpopJwk: jwk, uid: "u-1" }),
+    versionState: mkState(),
+    options: { cooldown: true },
+  })
+  const send = (model) => relay(INFERENCE_URL, { method: "POST", body: JSON.stringify({ model, max_tokens: 8, messages: [] }) })
+  let r = await send("m1")
+  assert.equal(r.status, 429)
+  await r.text()
+  assert.equal(calls, 1)
+  r = await send("m1")
+  assert.equal(r.status, 429)
+  assert.equal(JSON.parse(await r.text()).error.code, "model_cooldown")
+  assert.equal(calls, 1, "冷却期内不得再打上游")
+  r = await send("m2")
+  await r.text()
+  assert.equal(calls, 2)
+  _resetCooldowns()
+})
+
+test("JSON 响应 usage 别名归一（cacheRead → cache_read_input_tokens）", async () => {
+  const relay = createRelay({
+    fetchImpl: async () => jsonRes({ id: "m", type: "message", usage: { input_tokens: 10, output_tokens: 5, cacheRead: 99, prompt_tokens_details: { cached_tokens: 99 } } }),
+    getAuth: async () => ({ key: "tok-1", dpopJwk: jwk, uid: "u-1" }),
+    versionState: mkState(),
+  })
+  const res = await relay(INFERENCE_URL, { method: "POST", body: JSON.stringify({ model: "free", max_tokens: 8, messages: [{ role: "user", content: "x" }] }) })
+  const body = await res.json()
+  assert.equal(body.usage.cache_read_input_tokens, 99)
 })

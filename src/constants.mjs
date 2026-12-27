@@ -15,6 +15,7 @@ export const CLIENT_ID = "freecode-cli"
 export const SCOPE = "openid profile email offline_access freecode:inference"
 export const RESOURCE = API_ORIGIN
 export const DEVICE_CODE_PATH = `${AUTH_BASE}/device/code`
+export const AUTHORIZE_PATH = `${AUTH_BASE}/oauth2/authorize`
 export const TOKEN_PATH = `${AUTH_BASE}/oauth2/token`
 export const SESSION_PATH = `${API_ORIGIN}/api/auth/get-session`
 export const MODELS_PATH = `${WORKSPACE_BASE}/funded-models`

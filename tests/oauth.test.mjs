@@ -11,7 +11,7 @@ import {
 import { generateDpopJwk } from "../src/dpop.mjs"
 import {
   pollDeviceToken, refreshAccessToken, registerDevice, sleep, startDevice, syncVersion,
-  TERMINAL_DEVICE_ERRORS, versionSnapshot,
+  TERMINAL_DEVICE_ERRORS, versionSnapshot, startPkce, exchangePkceToken,
 } from "../src/oauth.mjs"
 
 const jsonRes = (obj, status = 200, headers = {}) =>
@@ -364,4 +364,48 @@ test("versionSnapshot 给默认版本且 lastSyncAt=0", () => {
   })
   assert.equal(DEFAULT_ENGINE_VERSION, "2.5.1")
   assert.notEqual(versionSnapshot(), versionSnapshot())
+})
+
+test("PKCE：授权 URL 带 S256，本地 loopback 取码并交换令牌", async () => {
+  const flow = await startPkce()
+  try {
+    const u = new URL(flow.url)
+    assert.equal(u.searchParams.get("code_challenge_method"), "S256")
+    assert.match(u.searchParams.get("code_challenge"), /^[A-Za-z0-9_-]{43}$/)
+    assert.equal(u.searchParams.get("redirect_uri"), flow.redirectUri)
+    assert.match(flow.redirectUri, /^http:\/\/127\.0\.0\.1:\d+\/callback$/)
+    assert.equal(u.searchParams.get("client_id"), CLIENT_ID)
+    const cb = await fetch(`${flow.redirectUri}?code=the-code&state=${encodeURIComponent(flow.state)}`)
+    assert.equal(cb.status, 200)
+    assert.equal(await flow.waitCode(undefined, 2000), "the-code")
+
+    const calls = []
+    const token = await exchangePkceToken(async (url, init) => {
+      calls.push({ url: String(url), init })
+      return new Response(JSON.stringify({ access_token: "at-pkce", refresh_token: "rt-pkce", expires_in: 3600 }), {
+        status: 200, headers: { "content-type": "application/json" },
+      })
+    }, flow, "the-code")
+    assert.equal(token.access, "at-pkce")
+    assert.equal(token.refresh, "rt-pkce")
+    assert.ok(token.expires > Date.now())
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].url, TOKEN_PATH)
+    assert.match(String(calls[0].init.body), /grant_type=authorization_code/)
+    assert.match(String(calls[0].init.body), /code_verifier=/)
+    assert.match(String(calls[0].init.headers.dpop), /^[^.]+\.[^.]+\.[^.]+$/, "换票同样要 DPoP 证明")
+  } finally {
+    flow.close()
+  }
+})
+
+test("PKCE：state 不匹配视为授权失败，不泄露异常码", async () => {
+  const flow = await startPkce()
+  try {
+    const cb = await fetch(`${flow.redirectUri}?code=evil&state=wrong`)
+    assert.equal(cb.status, 200)
+    await assert.rejects(() => flow.waitCode(undefined, 1000), /浏览器授权失败/)
+  } finally {
+    flow.close()
+  }
 })

@@ -4,7 +4,10 @@ import {
   DEVICE_CODE_PATH, TOKEN_PATH, SESSION_PATH, RELEASE_CHANNEL_URL,
   CLIENT_ID, SCOPE, RESOURCE, DEVICE_POLL_INTERVAL_MS, DEVICE_POLL_DEADLINE_MS,
   DEFAULT_CLIENT_VERSION, DEFAULT_ENGINE_VERSION,
+  AUTHORIZE_PATH,
 } from "./constants.mjs"
+import { createServer } from "node:http"
+import { createHash, randomBytes } from "node:crypto"
 import { dpopHeaders, generateDpopJwk } from "./dpop.mjs"
 import { deviceHeaders } from "./identity.mjs"
 import { readErrorBody } from "./errors.mjs"
@@ -143,5 +146,75 @@ export function versionSnapshot() {
     clientVersion: DEFAULT_CLIENT_VERSION,
     engineVersion: DEFAULT_ENGINE_VERSION,
     lastSyncAt: 0,
+  }
+}
+
+// ---------- Browser PKCE loopback login (second login path) ----------
+
+const b64u = (buf) => Buffer.from(buf).toString("base64url")
+
+export function startPkce() {
+  const verifier = b64u(randomBytes(32))
+  const challenge = createHash("sha256").update(verifier).digest("base64url")
+  const state = b64u(randomBytes(16))
+  let resolveCode, rejectCode
+  const code = new Promise((res, rej) => { resolveCode = res; rejectCode = rej })
+  code.catch(() => {})
+
+  const server = createServer((req, res) => {
+    let u
+    try { u = new URL(req.url, "http://127.0.0.1") } catch { res.writeHead(400); res.end(); return }
+    if (u.pathname !== "/callback") { res.writeHead(404); res.end(); return }
+    const err = u.searchParams.get("error")
+    const c = u.searchParams.get("code")
+    const st = u.searchParams.get("state")
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" })
+    if (err || !c || st !== state) {
+      res.end("<h1>登录失败</h1><p>请回到 magpie 重新发起登录。</p>")
+      rejectCode(new Error(`浏览器授权失败：${err ?? "invalid_callback"}`))
+    } else {
+      res.end("<h1>登录成功</h1><p>可以关闭本页面并回到 magpie。</p>")
+      resolveCode(c)
+    }
+  })
+
+  return new Promise((resolve, reject) => {
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const port = server.address().port
+      const redirectUri = `http://127.0.0.1:${port}/callback`
+      const url = `${AUTHORIZE_PATH}?response_type=code&client_id=${encodeURIComponent(CLIENT_ID)}` +
+        `&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent(SCOPE)}` +
+        `&state=${state}&code_challenge=${challenge}&code_challenge_method=S256` +
+        `&resource=${encodeURIComponent(RESOURCE)}`
+      resolve({
+        url, redirectUri, verifier, state,
+        close: () => { try { server.close() } catch { /* already closed */ } },
+        async waitCode(signal, ms = 5 * 60_000) {
+          if (signal?.aborted) throw new DOMException("aborted", "AbortError")
+          const timer = sleep(ms, signal).then(() => { throw new Error("浏览器登录等待超时") })
+          return Promise.race([code, timer])
+        },
+      })
+    })
+  })
+}
+
+export async function exchangePkceToken(fetchImpl, flow, codeValue, jwk) {
+  const key = jwk || await generateDpopJwk()
+  const { status, body } = await tokenRequest(fetchImpl, {
+    grant_type: "authorization_code",
+    code: codeValue,
+    redirect_uri: flow.redirectUri,
+    code_verifier: flow.verifier,
+  }, key)
+  if (status !== 200 || !body?.access_token) {
+    throw new Error(`PKCE 令牌交换失败：${body?.error ?? status}`)
+  }
+  return {
+    access: body.access_token,
+    refresh: body.refresh_token,
+    expires: Number.isFinite(body.expires_in) ? Date.now() + Math.min(body.expires_in, 3600) * 1000 : Date.now() + 55 * 60_000,
+    dpopJwk: key,
   }
 }

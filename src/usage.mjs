@@ -31,10 +31,24 @@ export function windowsOf(body, extra = {}) {
   const promo = body?.promotion ?? u?.promotion
   if (promo) {
     const promoUsed = pctOf(promo.usedRatio)
+    const freeUntil = promo.freeForNewChatsUntil ?? promo.freeForNewChats ??
+      body?.emberFreeForNewChatsUntil ?? u?.emberFreeForNewChatsUntil
     windows.push({
       name: promo.model ? `${promo.model} 推广额度` : "模型推广额度",
-      ...(promoUsed !== undefined ? { used: promoUsed } : { display: "推广额度" }),
+      ...(freeUntil && promoUsed === undefined
+        ? { display: "限时不限" }
+        : (promoUsed !== undefined ? { used: promoUsed } : { display: "推广额度" })),
       ...(promo.resetsAt ? { resetsAt: promo.resetsAt } : {}),
+      ...(freeUntil ? { resetsAt: freeUntil } : {}),
+      aside: true,
+    })
+  }
+  const emberUntil = body?.emberFreeForNewChatsUntil ?? u?.emberFreeForNewChatsUntil
+  if (emberUntil && !promo) {
+    windows.push({
+      name: "Muse Ember 限时不限",
+      display: "新会话不限",
+      resetsAt: emberUntil,
       aside: true,
     })
   }
@@ -59,9 +73,10 @@ export function windowsOf(body, extra = {}) {
   if (days.length) {
     const tokens = days.reduce((sum, d) => sum + (Number(d?.tokens) || 0), 0)
     const activeDays = days.filter((d) => d?.active).length
+    const messages = days.reduce((sum, d) => sum + (Number(d?.messages) || 0), 0)
     windows.push({
       name: `近 ${Number(u.activity.windowDays) || days.length} 天用量`,
-      display: `${tokens} tokens · ${activeDays} 天活跃`,
+      display: `${tokens} tokens · ${activeDays} 天活跃${messages ? ` · ${messages} 条消息` : ""}`,
       aside: true,
     })
   }

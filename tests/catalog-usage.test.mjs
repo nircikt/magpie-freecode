@@ -33,7 +33,7 @@ test("parseModelIds 兼容数组/包装对象/纯字符串/去重去空白", () 
 
 // ---------- 动态目录 ----------
 
-test("目录成功：上游 id 转动态模型条目，缺的静态 id 补齐兜底", async () => {
+test("目录成功：上游 id 是权威列表，地区受限模型不会被静态补齐加回来", async () => {
   const calls = []
   const catalog = createCatalog({
     fetchImpl: async (url) => {
@@ -47,7 +47,7 @@ test("目录成功：上游 id 转动态模型条目，缺的静态 id 补齐兜
   assert.equal(calls.length, 1)
   assert.ok(calls[0].startsWith(MODELS_PATH))
   assert.ok(calls[0].includes("launches=1"), "目录请求要带 launches=1")
-  assert.deepEqual(Object.keys(models).sort(), [...STATIC_IDS, "brand-new"].sort())
+  assert.deepEqual(Object.keys(models).sort(), ["brand-new", "free"])
 
   assert.equal(models.free.name, "DeepSeek 4.1 Flash 12-14", "已知 id 用本地定义（名字/上下文/推理能力）")
   assert.equal(models.free.limit.context, 1_048_576)

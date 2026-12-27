@@ -12,12 +12,13 @@ import { generateDpopJwk, parseJwk } from "./src/dpop.mjs"
 import { identityOf, installationOf, saltFor, uidOf, machineId } from "./src/identity.mjs"
 import {
   startDevice, pollDeviceToken, refreshAccessToken, registerDevice,
-  syncVersion, versionSnapshot, sleep,
+  syncVersion, versionSnapshot, sleep, startPkce, exchangePkceToken,
 } from "./src/oauth.mjs"
 import { createRelay } from "./src/relay.mjs"
 import { createCatalog } from "./src/catalog.mjs"
 import { createUsageReader } from "./src/usage.mjs"
 import { jsonError } from "./src/errors.mjs"
+import { _resetCooldowns, activeCooldown, noteCooldown } from "./src/cooldown.mjs"
 
 const VERSION = createRequire(import.meta.url)("./package.json").version
 
@@ -33,9 +34,42 @@ function withLock(client, lockArg, fn) {
   return fn(undefined)
 }
 
+function importedRecord(value) {
+  let j = value
+  if (typeof value === "string") {
+    try { j = JSON.parse(value) } catch { throw new Error("凭据不是合法 JSON") }
+  }
+  if (!j || typeof j !== "object") throw new Error("凭据 JSON 为空")
+  const access = j.access ?? j.accessToken ?? j.access_token ?? j.key
+  const refresh = j.refresh ?? j.refreshToken ?? j.refresh_token
+  const dpopJwk = j.dpopJwk ?? j.dpop ?? j.dpopKey
+  if (!dpopJwk) throw new Error("凭据缺少 dpopJwk（DPoP 私钥）")
+  if (!access && !refresh) throw new Error("凭据缺少 access 或 refreshToken")
+  const tokenRecord = { access, refresh: refresh ?? "", expires: Number(j.expires) || Date.now() + ACCESS_TTL_MS, dpopJwk }
+  const id = j.uid ?? j.accountId ?? uidOf(tokenRecord)
+  return {
+    access, refresh: refresh ?? "", expires: tokenRecord.expires, dpopJwk,
+    uid: id, accountId: id,
+    machineSeed: typeof j.machineSeed === "string" && j.machineSeed.length >= 16 ? j.machineSeed : randomBytes(32).toString("hex"),
+  }
+}
+
+// Imported credentials are stored by the host as {type:"api", key:"<json>"}.
+function parsedAuth(auth) {
+  if (!auth || auth.access || auth.refresh) return auth
+  if (typeof auth.key === "string" && auth.key.trim().startsWith("{")) {
+    try { return importedRecord(auth.key) } catch { return auth }
+  }
+  return auth
+}
+
 export const FreecodePlugin = async (input, options) => {
-  const fetchImpl = typeof options?.fetch === "function" ? options.fetch : globalThis.fetch
+  const opts = { ...(options ?? {}), ...(input?.options ?? {}) }
+  const fetchImpl = typeof opts.fetch === "function" ? opts.fetch : globalThis.fetch
   const versionState = versionSnapshot()
+  if (typeof opts.clientVersion === "string" && opts.clientVersion.trim()) versionState.clientVersion = opts.clientVersion.trim()
+  if (typeof opts.engineVersion === "string" && opts.engineVersion.trim()) versionState.engineVersion = opts.engineVersion.trim()
+  const cacheControl = opts.cacheControl !== false
   machineId() // prewarm once at load, never block the request hot path (2500ms reg.exe)
   let versionSyncAt = 0
   const ensureVersion = async () => {
@@ -52,6 +86,15 @@ export const FreecodePlugin = async (input, options) => {
   const catalog = createCatalog({ fetchImpl, versionState })
   const usage = createUsageReader({ fetchImpl, versionState })
   const replay = new Map()
+  const makeRecord = (token) => ({
+    access: token.access,
+    refresh: token.refresh,
+    expires: token.expires,
+    dpopJwk: token.dpopJwk,
+    uid: uidOf(token),
+    accountId: uidOf(token),
+    machineSeed: randomBytes(32).toString("hex"),
+  })
 
   return {
     config: async (cfg) => {
@@ -94,15 +137,7 @@ export const FreecodePlugin = async (input, options) => {
                   const token = await pollDeviceToken(fetchImpl, flowInfo, {
                     signal: cbOpts?.signal ?? signal,
                   })
-                  const record = {
-                    access: token.access,
-                    refresh: token.refresh,
-                    expires: token.expires,
-                    dpopJwk: token.dpopJwk,
-                    uid: uidOf(token),
-                    accountId: uidOf(token),
-                    machineSeed: randomBytes(32).toString("hex"),
-                  }
+                  const record = makeRecord(token)
                   await registerDevice(fetchImpl, { auth: record, versionState })
                   return { ...record, type: "success" }
                 } catch (err) {
@@ -112,23 +147,72 @@ export const FreecodePlugin = async (input, options) => {
             }
           },
         },
+        {
+          type: "oauth",
+          label: "浏览器登录 FreeCode（PKCE 本机回调）",
+          async authorize(_inputs, { signal } = {}) {
+            ensureVersion()
+            const flow = await startPkce()
+            return {
+              url: flow.url,
+              method: "auto",
+              instructions: "已在浏览器打开 FreeCode 授权页；确认授权后本机回调会自动完成登录。",
+              callback: async (_code, cbOpts = {}) => {
+                try {
+                  const code = await flow.waitCode(cbOpts?.signal ?? signal)
+                  const token = await exchangePkceToken(fetchImpl, flow, code)
+                  const record = makeRecord(token)
+                  await registerDevice(fetchImpl, { auth: record, versionState })
+                  return { ...record, type: "success" }
+                } catch (err) {
+                  return { type: "failed", error: String(err?.message ?? err).slice(0, 500) }
+                } finally {
+                  flow.close()
+                }
+              },
+            }
+          },
+        },
+        {
+          type: "api",
+          label: "导入已有 FreeCode 凭据（JSON）",
+          prompts: [
+            {
+              key: "payload",
+              type: "text",
+              message: "粘贴 FreeCode 凭据 JSON（access/refreshToken + dpopJwk，可选 machineSeed）",
+            },
+          ],
+          async authorize(inputs) {
+            try {
+              const record = importedRecord(inputs?.payload ?? inputs?.key ?? inputs)
+              return { type: "success", key: JSON.stringify(record) }
+            } catch (err) {
+              return { type: "failed", error: String(err?.message ?? err).slice(0, 300) }
+            }
+          },
+        },
       ],
 
       async loader(getAuth) {
         if (typeof getAuth !== "function") {
           return { baseURL: INFERENCE_BASE, headers: { "user-agent": `opencode/latest/${versionState.engineVersion}/cli` }, fetch: notSignedIn }
         }
-        const auth = await getAuth()
+        const auth = parsedAuth(await getAuth())
         const base = {
           baseURL: INFERENCE_BASE,
           headers: { "user-agent": `opencode/latest/${versionState.engineVersion}/cli` },
         }
         if (!tokenOf(auth) || !parseJwk(auth?.dpopJwk)) return { ...base, fetch: notSignedIn }
-        const relay = createRelay({ fetchImpl, getAuth, versionState })
+        const relay = createRelay({
+          fetchImpl, getAuth: async () => parsedAuth(await getAuth()), versionState,
+          options: { cacheControl, cooldown: true },
+        })
         return { ...base, fetch: relay }
       },
 
       async refresh(auth, provider) {
+        auth = parsedAuth(auth)
         if (!auth?.refresh) return
         const jwk = parseJwk(auth.dpopJwk)
         if (!jwk) return
@@ -155,14 +239,14 @@ export const FreecodePlugin = async (input, options) => {
 
       async usage(getAuth, _provider, opts = {}) {
         if (typeof getAuth !== "function") return { signIn: "kept", windows: [] }
-        return usage.read(getAuth, opts)
+        return usage.read(async () => parsedAuth(await getAuth()), opts)
       },
     },
 
     provider: {
       id: PROVIDER,
       async models(provider, ctx = {}) {
-        const auth = ctx?.auth
+        const auth = parsedAuth(ctx?.auth)
         if (auth && tokenOf(auth)) {
           return catalog.read(async () => auth, ctx)
         }
@@ -176,6 +260,8 @@ export const FreecodePlugin = async (input, options) => {
       generateDpopJwk, identityOf, installationOf, saltFor, uidOf,
       startDevice, pollDeviceToken, refreshAccessToken, registerDevice, syncVersion,
       versionSnapshot,
+      startPkce, exchangePkceToken, importedRecord, parsedAuth,
+      activeCooldown, noteCooldown, _resetCooldowns,
     },
   }
 }

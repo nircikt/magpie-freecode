@@ -48,6 +48,9 @@ export function createCatalog({ fetchImpl, versionState }) {
           if (!res.ok) throw new Error(`catalog http ${res.status}`)
           const body = await res.json()
           const ids = parseModelIds(body)
+          const notice = typeof body?.availabilityNotice === "string"
+            ? body.availabilityNotice
+            : body?.availabilityNotice?.code ?? ""
           const entries = ids.map((id) => {
             const def = MODEL_DEFS.find((d) => d.id === id)
             return def ? modelEntry(def, true) : modelEntry({
@@ -55,13 +58,9 @@ export function createCatalog({ fetchImpl, versionState }) {
             }, true)
           })
           const models = Object.fromEntries(entries.map((m) => [m.id, m]))
-          // Always keep static definitions available as fallback entries for known ids.
-          for (const def of MODEL_DEFS) {
-            if (models[def.id]) continue
-            models[def.id] = modelEntry(def, true)
-          }
+          // A non-empty live list is authoritative: region-gated models must not be re-added.
           const result = Object.keys(models).length ? models : modelsForProvider()
-          cache.set(key, { at: Date.now(), ok: true, models: result })
+          cache.set(key, { at: Date.now(), ok: true, models: result, notice })
           return result
         } catch {
           const fallback = modelsForProvider()

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.3
+
+- 三条登录路：设备码、**浏览器 PKCE 本机回调**（loopback + `code_challenge_method=S256`）、**粘贴凭据 JSON 导入**（`access/refreshToken` + `dpopJwk`，可选 `machineSeed`）。
+- 推理请求自动补 `cache_control` 断点（system / 最后一条消息 / 最后一个工具），`cacheControl:false` 可关。
+- 每账号每模型 429/配额冷却记忆：冷却期内直接返回 429 + `retry-after`，不重复打上游；换模型不受影响。
+- 动态目录以上游 funded-models 为权威列表，地区受限模型不再被静态补齐加回来；目录支持 `availabilityNotice` 记录。
+- 额度卡片：Ember 限时不限窗口、近 30 天消息条数。
+- JSON 响应 usage 别名归一（`cacheRead`/`cacheWrite`/`prompt_tokens_details.cached_tokens` → Anthropic 字段）。
+- 插件选项：`clientVersion`、`engineVersion`、`cacheControl`（默认值在 `package.json` 的 `magpie.options`）。
+
 ## 0.1.2
 
 - 每账号随机设备种子（`machineSeed`）写入凭据，指纹不再随网卡/VPN/硬件变化漂移；旧凭据自动回落本机标识。

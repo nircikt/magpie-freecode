@@ -4,6 +4,7 @@ import { INFERENCE_URL, MAX_CONCURRENCY } from "./constants.mjs"
 import { signedFetch, tokenOf } from "./client.mjs"
 import { toMagpieError, readErrorBody, jsonError } from "./errors.mjs"
 import { registerDevice, syncVersion } from "./oauth.mjs"
+import { activeCooldown, noteCooldown, cooldownForError } from "./cooldown.mjs"
 
 const TTFB_MS = 60_000
 const IDLE_MS = 120_000
@@ -22,18 +23,70 @@ function targetUrlOf(input) {
   return INFERENCE_URL
 }
 
-function normalizeBody(body) {
+function applyCacheControl(obj) {
+  if (!obj || typeof obj !== "object") return
+  if (typeof obj.system === "string" && obj.system) {
+    obj.system = [{ type: "text", text: obj.system, cache_control: { type: "ephemeral" } }]
+  } else if (Array.isArray(obj.system) && obj.system.length) {
+    const block = obj.system[obj.system.length - 1]
+    if (block && typeof block === "object" && !block.cache_control) block.cache_control = { type: "ephemeral" }
+  }
+  const msgs = obj.messages
+  if (Array.isArray(msgs) && msgs.length) {
+    const last = msgs[msgs.length - 1]
+    if (last && typeof last.content === "string") {
+      last.content = [{ type: "text", text: last.content, cache_control: { type: "ephemeral" } }]
+    } else if (last && Array.isArray(last.content)) {
+      for (let i = last.content.length - 1; i >= 0; i--) {
+        const block = last.content[i]
+        if (block && typeof block === "object" && ["text", "image", "tool_result"].includes(block.type)) {
+          if (!block.cache_control) block.cache_control = { type: "ephemeral" }
+          break
+        }
+      }
+    }
+  }
+  const tools = obj.tools
+  if (Array.isArray(tools) && tools.length) {
+    const tool = tools[tools.length - 1]
+    if (tool && typeof tool === "object" && !tool.cache_control) tool.cache_control = { type: "ephemeral" }
+  }
+}
+
+function normalizeUsage(u) {
+  if (!u || typeof u !== "object") return u
+  const pick = (...keys) => { for (const k of keys) if (u[k] !== undefined && u[k] !== null) return u[k] }
+  const cacheRead = pick("cache_read_input_tokens", "cacheRead", "cache_read") ??
+    u?.prompt_tokens_details?.cached_tokens
+  const cacheWrite = pick("cache_creation_input_tokens", "cacheWrite", "cache_write")
+  const input = pick("input_tokens", "input", "prompt_tokens")
+  const output = pick("output_tokens", "output", "completion_tokens")
+  const out = { ...u }
+  if (cacheRead !== undefined && out.cache_read_input_tokens === undefined) out.cache_read_input_tokens = cacheRead
+  if (cacheWrite !== undefined && out.cache_creation_input_tokens === undefined) out.cache_creation_input_tokens = cacheWrite
+  if (input !== undefined && out.input_tokens === undefined) out.input_tokens = input
+  if (output !== undefined && out.output_tokens === undefined) out.output_tokens = output
+  return out
+}
+
+function normalizeBody(body, cacheControl) {
   if (body == null) return body
   if (typeof body !== "string" && !(body instanceof Uint8Array) && typeof body !== "object") return body
   try {
     const text = typeof body === "string" ? body :
       body instanceof Uint8Array ? Buffer.from(body).toString("utf8") : null
     const obj = text !== null ? JSON.parse(text) : body
+    let mutated = false
     if (obj && typeof obj === "object" && Number(obj.max_tokens) > MAX_OUTPUT) {
       obj.max_tokens = MAX_OUTPUT
-      return JSON.stringify(obj)
+      mutated = true
     }
-    return text !== null ? body : JSON.stringify(obj)
+    if (obj && typeof obj === "object" && cacheControl === true) {
+      applyCacheControl(obj)
+      mutated = true
+    }
+    if (!mutated) return text !== null ? body : JSON.stringify(obj)
+    return JSON.stringify(obj)
   } catch { return body }
 }
 
@@ -75,7 +128,9 @@ function withIdleWatchdog(res, controller) {
   return new Response(stream, { status: res.status, statusText: res.statusText, headers: passthroughHeaders(res) })
 }
 
-export function createRelay({ fetchImpl, getAuth, versionState }) {
+export function createRelay({ fetchImpl, getAuth, versionState, options = {} }) {
+  const cacheControl = options.cacheControl === true
+  const cooldownsOn = options.cooldown === true
   return async function relayFetch(input, init = {}) {
     const req = input instanceof Request && init && (init.body !== undefined || init.signal || init.headers)
       ? new Request(input, init)
@@ -104,7 +159,20 @@ export function createRelay({ fetchImpl, getAuth, versionState }) {
       }
       let body = await req.text()
       if (!body) body = undefined
-      else body = normalizeBody(body)
+      else body = normalizeBody(body, cacheControl)
+
+      let model = ""
+      try { model = String(JSON.parse(body)?.model ?? "") } catch { /* body may not be JSON */ }
+      if (cooldownsOn) {
+        const wait = activeCooldown(auth?.uid ?? auth?.accountId, model)
+        if (wait > 0) {
+          return jsonError({
+            status: 429, code: "model_cooldown",
+            message: `FreeCode 模型 ${model || "当前模型"} 冷却中，请 ${Math.ceil(wait / 1000)} 秒后再试`,
+            headers: { "x-magpie-sign-in": "kept", "retry-after": String(Math.max(1, Math.ceil(wait / 1000))) },
+          })
+        }
+      }
 
       let attempt = 0
       let res
@@ -139,6 +207,11 @@ export function createRelay({ fetchImpl, getAuth, versionState }) {
       if (!res.ok) {
         const bodyErr = pre ?? await readErrorBody(res)
         const mapped = toMagpieError(res.status, bodyErr, res, { inference: true })
+        if (cooldownsOn) {
+          const retrySec = Number(mapped.headers?.["retry-after"]) || 0
+          const policy = cooldownForError(mapped.code, retrySec * 1000)
+          if (policy) noteCooldown(auth?.uid ?? auth?.accountId, policy.modelScoped ? model : "*", policy.ms)
+        }
         return jsonError(mapped)
       }
       const ct = String(res.headers.get("content-type") ?? "")
@@ -160,7 +233,15 @@ export function createRelay({ fetchImpl, getAuth, versionState }) {
             return jsonError(mapped)
           }
         } catch { /* pass through raw body */ }
-        return new Response(text, { status: res.status, headers: passthroughHeaders(res) })
+        let outText = text
+        try {
+          const parsed = JSON.parse(text)
+          if (parsed?.usage) {
+            parsed.usage = normalizeUsage(parsed.usage)
+            outText = JSON.stringify(parsed)
+          }
+        } catch { /* pass through raw body */ }
+        return new Response(outText, { status: res.status, headers: passthroughHeaders(res) })
       }
       return withIdleWatchdog(res, controller)
     } catch (err) {
