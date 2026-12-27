@@ -95,9 +95,9 @@ function macs() {
   return out.length ? out : ["00:00:00:00:00:00"]
 }
 
-export function snapshotOf(salt) {
+export function snapshotOf(salt, seed = machineId() || `${platform()}:${homedir()}`) {
   const os = platform()
-  const host = machineId()
+  const host = seed
   const cpu = cpus()[0]?.model || "unknown-cpu"
   return {
     cpu: {
@@ -123,8 +123,15 @@ export function snapshotOf(salt) {
   }
 }
 
-export function identityOf(salt) {
-  const snapshot = snapshotOf(salt)
+// A per-account random seed keeps the fingerprint stable across hardware/VPN changes;
+// without one we fall back to the host machine id (old records).
+export function seedOf(auth) {
+  if (typeof auth?.machineSeed === "string" && auth.machineSeed.length >= 16) return auth.machineSeed
+  return machineId() || `${platform()}:${homedir()}`
+}
+
+export function identityOf(salt, seed) {
+  const snapshot = snapshotOf(salt, seed)
   const fp = sha256b64u(`freecode:machine-fingerprint:v1\0${stableJson(snapshot)}`)
   const comps = [
     sha256b64u(stableJson(snapshot.cpu)),
@@ -134,7 +141,7 @@ export function identityOf(salt) {
     sha256b64u(stableJson(snapshot.runtime)),
     sha256b64u(stableJson(snapshot.system)),
   ]
-  const strong = !!machineId()
+  const strong = !!machineId() || (typeof seed === "string" && seed.length >= 16 && String(seed) !== String(machineId() || `${platform()}:${homedir()}`))
   const payload = { v: 1, f: fp, q: strong ? "strong" : "weak", c: comps }
   return { token: b64u(Buffer.from(stableJson(payload))), quality: payload.q, fingerprint: fp }
 }
@@ -164,7 +171,7 @@ export function conversationHeaders(key, now = Date.now()) {
 
 export function deviceHeaders({ auth, conversation = "", versionState } = {}) {
   const salt = saltFor(auth)
-  const id = identityOf(salt)
+  const id = identityOf(salt, seedOf(auth))
   const clientVersion = versionState?.clientVersion || DEFAULT_CLIENT_VERSION
   const engineVersion = versionState?.engineVersion || DEFAULT_ENGINE_VERSION
   return {

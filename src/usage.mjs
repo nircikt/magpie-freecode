@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto"
 import {
-  USAGE_PATH, USAGE_TTL_MS, USAGE_FAIL_TTL_MS, USAGE_TIMEOUT_MS,
+  USAGE_PATH, SLOTS_PATH, USAGE_TTL_MS, USAGE_FAIL_TTL_MS, USAGE_TIMEOUT_MS,
 } from "./constants.mjs"
 import { signedFetch, tokenOf } from "./client.mjs"
 
@@ -15,7 +15,7 @@ export function pctOf(ratio) {
   return Math.max(0, Math.min(100, Math.round(n * 100)))
 }
 
-export function windowsOf(body) {
+export function windowsOf(body, extra = {}) {
   const u = body?.usage ?? body
   const today = u?.today ?? {}
   const windows = []
@@ -44,6 +44,24 @@ export function windowsOf(body) {
       name: "Astra 一次性额度",
       display: "一次性",
       ...(astra.resetsAt ? { resetsAt: astra.resetsAt } : {}),
+      aside: true,
+    })
+  }
+  const slots = extra.slots
+  if (slots && Number.isFinite(Number(slots.limit))) {
+    windows.push({
+      name: "并发槽位",
+      display: `${Number(slots.active) || 0}/${Number(slots.limit)}${slots.online !== undefined ? ` · 在线 ${slots.online}` : ""}`,
+      aside: true,
+    })
+  }
+  const days = Array.isArray(u?.activity?.days) ? u.activity.days : []
+  if (days.length) {
+    const tokens = days.reduce((sum, d) => sum + (Number(d?.tokens) || 0), 0)
+    const activeDays = days.filter((d) => d?.active).length
+    windows.push({
+      name: `近 ${Number(u.activity.windowDays) || days.length} 天用量`,
+      display: `${tokens} tokens · ${activeDays} 天活跃`,
       aside: true,
     })
   }
@@ -82,7 +100,14 @@ export function createUsageReader({ fetchImpl, versionState }) {
           }
           if (!res.ok) throw new Error(`usage http ${res.status}`)
           const body = await res.json()
-          const windows = windowsOf(body)
+          let slots
+          try {
+            const slotRes = await signedFetch(fetchImpl, {
+              auth, url: SLOTS_PATH, method: "GET", versionState, signal: merged,
+            })
+            if (slotRes.ok) slots = await slotRes.json()
+          } catch { /* slots are optional */ }
+          const windows = windowsOf(body, { slots })
           value = { windows, ...(body?.profile?.email ? { user: body.profile.email } : {}) }
           cache.set(key, { at: Date.now(), ok: true, value })
           return value

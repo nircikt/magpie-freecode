@@ -234,3 +234,12 @@ test("conversationKeyOf 按宿主头优先级取会话键并清洗", () => {
   assert.equal(conversationKeyOf({ "x-session-id": "k".repeat(300) }).length, 128, "超长会话键截断")
   assert.equal(conversationKeyOf({ "x-session-id": 42 }), "", "非字符串不采信")
 })
+
+test("随机设备种子：同种子稳定、不同种子隔离、无种子仍回落本机标识", () => {
+  const seedA = "a".repeat(64)
+  const seedB = "b".repeat(64)
+  assert.equal(identityOf("u1", seedA).token, identityOf("u1", seedA).token)
+  assert.notEqual(identityOf("u1", seedA).token, identityOf("u1", seedB).token)
+  assert.notEqual(identityOf("u1", seedA).token, identityOf("u2", seedA).token)
+  assert.equal(identityOf("u1").token, identityOf("u1").token, "旧记录无 machineSeed 时沿用本机派生")
+})

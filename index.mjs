@@ -1,6 +1,7 @@
 // magpie-freecode — clean-room magpie provider for freecode.sh DPoP inference route.
 
 import { createRequire } from "node:module"
+import { randomBytes } from "node:crypto"
 import {
   PROVIDER, PROVIDER_NAME, ICON, NPM, INFERENCE_BASE, INFERENCE_URL,
   ACCESS_TTL_MS, REFRESH_LEAD_MS, MAX_CONCURRENCY,
@@ -100,6 +101,7 @@ export const FreecodePlugin = async (input, options) => {
                     dpopJwk: token.dpopJwk,
                     uid: uidOf(token),
                     accountId: uidOf(token),
+                    machineSeed: randomBytes(32).toString("hex"),
                   }
                   await registerDevice(fetchImpl, { auth: record, versionState })
                   return { ...record, type: "success" }

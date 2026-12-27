@@ -3,7 +3,7 @@
 import { INFERENCE_URL, MAX_CONCURRENCY } from "./constants.mjs"
 import { signedFetch, tokenOf } from "./client.mjs"
 import { toMagpieError, readErrorBody, jsonError } from "./errors.mjs"
-import { syncVersion } from "./oauth.mjs"
+import { registerDevice, syncVersion } from "./oauth.mjs"
 
 const TTFB_MS = 60_000
 const IDLE_MS = 120_000
@@ -126,6 +126,12 @@ export function createRelay({ fetchImpl, getAuth, versionState }) {
             attempt += 1
             continue
           }
+        }
+        if (attempt === 0 && res.status === 403 && raw.includes("device_verification_required")) {
+          try { await registerDevice(fetchImpl, { auth, versionState }) } catch { /* keep mapping below */ }
+          attempt += 1
+          pre = null
+          continue
         }
         break
       }

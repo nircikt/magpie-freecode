@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+- 每账号随机设备种子（`machineSeed`）写入凭据，指纹不再随网卡/VPN/硬件变化漂移；旧凭据自动回落本机标识。
+- 推理遇 403 `device_verification_required` 自动重新 `get-session` 登记后重试一次（与 409 版本自愈互不冲突）。
+- 额度卡片新增「并发槽位」（`account-slots/status`）与「近 30 天用量」（`usage.activity`）附带窗口。
+- README 增加与社区同类插件的差异清单与条款风险提示。
+
 ## 0.1.1
 
 - `authorize` 等待设备码最多 3 秒，登录提示里直接给出真实设备码与带码链接，避免用户面对空的激活页。

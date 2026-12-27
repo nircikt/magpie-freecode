@@ -19,6 +19,7 @@ export const TOKEN_PATH = `${AUTH_BASE}/oauth2/token`
 export const SESSION_PATH = `${API_ORIGIN}/api/auth/get-session`
 export const MODELS_PATH = `${WORKSPACE_BASE}/funded-models`
 export const USAGE_PATH = `${WORKSPACE_BASE}/usage`
+export const SLOTS_PATH = `${WORKSPACE_BASE}/account-slots/status`
 export const RELEASE_CHANNEL_URL = "https://releases.freecode.sh/native/desktop/channels/rc.json"
 
 export const DEFAULT_CLIENT_VERSION = "0.1.0-rc.2041"

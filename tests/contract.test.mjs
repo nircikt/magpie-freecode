@@ -376,7 +376,8 @@ test("BUG#3 登录成功项：type 必须最后写，且带全 access/refresh/ex
   assert.equal(record.type, "success")
   assert.equal(Object.keys(record).at(-1), "type", "type 最后写，防止被宿主的 recordOf 覆盖")
   assert.deepEqual(Object.keys(record).sort(),
-    ["access", "accountId", "dpopJwk", "expires", "refresh", "type", "uid"])
+    ["access", "accountId", "dpopJwk", "expires", "machineSeed", "refresh", "type", "uid"])
+  assert.match(record.machineSeed, /^[0-9a-f]{64}$/, "每账号独立随机设备种子，避免硬件/VPN 变化导致指纹漂移")
   assert.equal(record.access, access)
   assert.equal(record.refresh, "rt-login")
   assert.equal(typeof record.expires, "number")

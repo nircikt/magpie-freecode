@@ -43,6 +43,12 @@ npm test          # 单元与行为测试
 npm run check     # manifest / 编码 / 契约自检
 ```
 
+## 与社区同类插件的差异（2026-12 对照）
+
+- 强在：magpie 宿主契约（`type:"success"` 位置、refresh 合并语义、`X-Magpie-Sign-In` 分层、多账号/多凭据分桶、inflight 去重）、传输可靠性（POST 不重放、403/409 body 只读一次、JSON body 超时、流式空闲看门狗、499 取消）、每账号随机设备种子（硬件/VPN 变化不漂移指纹）、客户端版本自愈（409 `client_update_required` 自动拉 release channel）、发布工程（137 单测 + 485 自检 + CI + 七项发布门）。
+- 仍未覆盖：`cache_control` 缓存断点自动注入、`clientVersion/engineVersion/timezone` 用户选项覆盖、`availabilityNotice` 地区受限提示、OpenCode 2.x 适配层、OpenCode 浏览器 PKCE 回调登录、体积更大的额度面板（Ember 限时无限窗口已按通用 promotion 展示）。
+- 本插件直连推理端点，绕开官网赞助卡片展示；上游条款可能据此判违规，账号风险自负，请仅单账号自用、不要轮换账号放大额度。
+
 ## 许可
 
 MIT。非官方社区插件，与 freecode.sh 及 magpie 官方无隶属关系；请自行评估账号与服务条款风险。

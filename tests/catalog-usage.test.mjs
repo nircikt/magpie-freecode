@@ -205,6 +205,7 @@ test("usage.read：成功返回窗口与邮箱，并缓存", async () => {
   let calls = 0
   const reader = createUsageReader({
     fetchImpl: async (url) => {
+      if (String(url).includes("account-slots")) return jsonRes({})
       calls += 1
       assert.ok(String(url).startsWith(USAGE_PATH))
       assert.ok(String(url).includes("view=today"))
@@ -262,7 +263,12 @@ test("usage.read：并发合并成一次请求", async () => {
   let release
   const gate = new Promise((r) => { release = r })
   const reader = createUsageReader({
-    fetchImpl: async () => { calls += 1; await gate; return jsonRes({ usage: { today: { usedRatio: 0.1 } } }) },
+    fetchImpl: async (url) => {
+      if (String(url).includes("account-slots")) return jsonRes({})
+      calls += 1
+      await gate
+      return jsonRes({ usage: { today: { usedRatio: 0.1 } } })
+    },
     versionState: versionState(),
   })
   const getAuth = async () => authOf("tok-single")
@@ -271,4 +277,19 @@ test("usage.read：并发合并成一次请求", async () => {
   const [a, b] = await Promise.all(pending)
   assert.equal(calls, 1)
   assert.equal(a, b)
+})
+
+test("windowsOf：并发槽位与近 30 天用量作为附带窗口，缺失时不伪造", () => {
+  const base = { usage: { today: { usedRatio: 0.5 } } }
+  assert.equal(windowsOf(base).length, 1)
+  const withSlots = windowsOf(base, { slots: { limit: 4, active: 2 } })
+  assert.equal(withSlots.length, 2)
+  assert.equal(withSlots[1].name, "并发槽位")
+  assert.equal(withSlots[1].display, "2/4")
+  assert.equal(withSlots[1].aside, true)
+  const withActivity = windowsOf({
+    usage: { today: { usedRatio: 0.5 }, activity: { windowDays: 30, days: [{ day: "d1", active: true, tokens: 100 }, { day: "d2", active: false, tokens: 5 }] } },
+  })
+  assert.equal(withActivity.length, 2)
+  assert.match(withActivity[1].display, /105 tokens · 1 天活跃/)
 })
