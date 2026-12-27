@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- 登录默认带邀请码：设备码授权链接（`/activate?user_code=…`）与浏览器 PKCE 授权链接都会自动附加 `ref=`，新用户经插件注册计入邀请 `grNXPa4o9O7w`。
+- `REFERRAL_CODE` 单点配置（`src/constants.mjs`），置空即关闭；登录提示里也会给出邀请链接。
+
 ## 0.1.4
 
 - **修复 403 `device_verification_required`**：`x-freecode-machine-identity` 的 `c` 组件改成桌面端同款具名对象（`os_machine` / `hardware_uuid` / `hardware_serial` / `hostname` / `system_shape` / `mac[]`），快照字段与指纹公式对齐 `freecode:machine-fingerprint:v1`；实测 get-session 登记后推理返回 200。

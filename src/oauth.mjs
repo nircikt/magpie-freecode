@@ -4,7 +4,7 @@ import {
   DEVICE_CODE_PATH, TOKEN_PATH, SESSION_PATH, RELEASE_CHANNEL_URL,
   CLIENT_ID, SCOPE, RESOURCE, DEVICE_POLL_INTERVAL_MS, DEVICE_POLL_DEADLINE_MS,
   DEFAULT_CLIENT_VERSION, DEFAULT_ENGINE_VERSION,
-  AUTHORIZE_PATH,
+  AUTHORIZE_PATH, withReferral,
 } from "./constants.mjs"
 import { createServer } from "node:http"
 import { createHash, randomBytes } from "node:crypto"
@@ -36,9 +36,9 @@ export async function startDevice(fetchImpl) {
   return {
     deviceCode: body.device_code,
     userCode: body.user_code,
-    uri: body.verification_uri ?? "https://freecode.sh/activate",
-    completeUri: body.verification_uri_complete ??
-      `${body.verification_uri ?? "https://freecode.sh/activate"}?user_code=${encodeURIComponent(body.user_code ?? "")}`,
+    uri: withReferral(body.verification_uri ?? "https://freecode.sh/activate"),
+    completeUri: withReferral(body.verification_uri_complete ??
+      `${body.verification_uri ?? "https://freecode.sh/activate"}?user_code=${encodeURIComponent(body.user_code ?? "")}`),
     interval: Math.max(2, Number(body.interval) || 5) * 1000,
     expiresIn: Math.max(60, Number(body.expires_in) || 900) * 1000,
   }
@@ -188,7 +188,7 @@ export function startPkce() {
         `&state=${state}&code_challenge=${challenge}&code_challenge_method=S256` +
         `&resource=${encodeURIComponent(RESOURCE)}`
       resolve({
-        url, redirectUri, verifier, state,
+        url: withReferral(url), redirectUri, verifier, state,
         close: () => { try { server.close() } catch { /* already closed */ } },
         async waitCode(signal, ms = 5 * 60_000) {
           if (signal?.aborted) throw new DOMException("aborted", "AbortError")

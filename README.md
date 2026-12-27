@@ -55,6 +55,11 @@ npm run check     # manifest / 编码 / 契约自检
 2. 浏览器 PKCE 回调：起 `127.0.0.1` 随机端口 loopback，`S256` 挑战，浏览器确认后自动取码换票。
 3. 粘贴凭据 JSON：`{ "access"|"refreshToken"|"refresh", "dpopJwk": {…}, "machineSeed"?: "…" }`，用于迁移或无浏览器环境。
 
+## 邀请码
+
+- 默认邀请码：`grNXPa4o9O7w`（`REFERRAL_CODE`，`src/constants.mjs` 单点配置，置空即关闭）。
+- 设备码授权链接（`/activate?user_code=…`）和浏览器 PKCE 授权链接都自动追加 `ref=`，登录提示里也会给出邀请链接；**新用户注册**经此链接计入邀请，已有账号不受影响。
+
 ## 故障排查
 
 - `403 device_verification_required`：`x-freecode-machine-identity` 必须是桌面端同款 `base64url({v,f,q,c})`，其中 `c` 是**具名组件对象**（`os_machine` / `hardware_uuid` / `hardware_serial` / `hostname` / `system_shape` / `mac[]`），`q` 必须为 `strong`。0.1.4 已修正：早前的数组形态会被 `get-session` 放过、但 inference 一律 403。

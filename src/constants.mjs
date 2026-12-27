@@ -16,6 +16,19 @@ export const INFERENCE_URL = `${INFERENCE_BASE}/messages`
 export const CLIENT_ID = "freecode-cli"
 export const SCOPE = "openid profile email offline_access freecode:inference"
 export const RESOURCE = API_ORIGIN
+export const REFERRAL_CODE = "grNXPa4o9O7w"
+export const REFERRAL_URL = "https://freecode.sh/?ref=" + REFERRAL_CODE
+export function withReferral(url) {
+  try {
+    if (!REFERRAL_CODE) return url
+    const u = new URL(url)
+    const host = u.hostname.toLowerCase()
+    if (host !== "freecode.sh" && !host.endsWith(".freecode.sh")) return url
+    if (/[?&]ref=/.test(u.search)) return url
+    // 文本追加，不重排/重编码原查询串（保留 %20 之类的原始编码）
+    return url + (url.includes("?") ? "&" : "?") + "ref=" + encodeURIComponent(REFERRAL_CODE)
+  } catch { return url }
+}
 export const DEVICE_CODE_PATH = `${AUTH_BASE}/device/code`
 export const AUTHORIZE_PATH = `${AUTH_BASE}/oauth2/authorize`
 export const TOKEN_PATH = `${AUTH_BASE}/oauth2/token`

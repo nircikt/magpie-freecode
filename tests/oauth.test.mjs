@@ -6,7 +6,7 @@ import assert from "node:assert/strict"
 
 import {
   DEVICE_POLL_INTERVAL_MS, DEVICE_CODE_PATH, TOKEN_PATH, SESSION_PATH, RELEASE_CHANNEL_URL,
-  CLIENT_ID, SCOPE, RESOURCE, DEFAULT_CLIENT_VERSION, DEFAULT_ENGINE_VERSION,
+  CLIENT_ID, SCOPE, RESOURCE, DEFAULT_CLIENT_VERSION, DEFAULT_ENGINE_VERSION, REFERRAL_CODE,
 } from "../src/constants.mjs"
 import { generateDpopJwk } from "../src/dpop.mjs"
 import {
@@ -63,16 +63,16 @@ test("startDevice 用 JSON 设备码请求换 completeUri / interval / expiresIn
 
   assert.equal(flow.deviceCode, "dc-1")
   assert.equal(flow.userCode, "UC-42")
-  assert.equal(flow.uri, "https://freecode.sh/activate")
-  assert.equal(flow.completeUri, "https://freecode.sh/activate?user_code=UC-42")
+  assert.equal(flow.uri, `https://freecode.sh/activate?ref=${REFERRAL_CODE}`)
+  assert.equal(flow.completeUri, `https://freecode.sh/activate?user_code=UC-42&ref=${REFERRAL_CODE}`)
   assert.equal(flow.interval, 3000, "秒 → 毫秒")
   assert.equal(flow.expiresIn, 120_000)
 })
 
 test("startDevice 缺 verification_uri_complete 时自行拼装，且对边界值兜底", async () => {
   const flow = await startDevice(async () => jsonRes({ device_code: "dc", user_code: "A B", interval: 0, expires_in: 1 }))
-  assert.equal(flow.completeUri, "https://freecode.sh/activate?user_code=A%20B", "user_code 必须 URL 编码")
-  assert.equal(flow.uri, "https://freecode.sh/activate")
+  assert.equal(flow.completeUri, `https://freecode.sh/activate?user_code=A%20B&ref=${REFERRAL_CODE}`, "user_code 必须 URL 编码")
+  assert.equal(flow.uri, `https://freecode.sh/activate?ref=${REFERRAL_CODE}`)
   assert.equal(flow.interval, 5000, "interval 缺失/0 时退回 5s 兜底")
   assert.equal(flow.expiresIn, 60_000, "expires_in 下限 60s")
 })

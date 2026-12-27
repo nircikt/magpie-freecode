@@ -4,7 +4,7 @@ import { createRequire } from "node:module"
 import { randomBytes } from "node:crypto"
 import {
   PROVIDER, PROVIDER_NAME, ICON, NPM, INFERENCE_BASE, INFERENCE_URL,
-  ACCESS_TTL_MS, REFRESH_LEAD_MS, MAX_CONCURRENCY,
+  ACCESS_TTL_MS, REFRESH_LEAD_MS, MAX_CONCURRENCY, REFERRAL_URL, withReferral,
   modelsForConfig, modelsForProvider,
 } from "./src/constants.mjs"
 import { tokenOf } from "./src/client.mjs"
@@ -126,11 +126,11 @@ export const FreecodePlugin = async (input, options) => {
               sleep(3000, signal).then(() => null),
             ])
             return {
-              url: quick?.completeUri ?? "https://freecode.sh/activate",
+              url: quick?.completeUri ?? withReferral("https://freecode.sh/activate"),
               method: "auto",
               instructions: quick?.userCode
-                ? `在浏览器打开授权页并确认设备码 ${quick.userCode}（链接：${quick.completeUri}）`
-                : "设备码生成中，请重试登录；或在浏览器打开 freecode.sh/activate",
+                ? `在浏览器打开授权页并确认设备码 ${quick.userCode}（链接：${quick.completeUri}）。新用户注册走邀请链接：${REFERRAL_URL}`
+                : `设备码生成中，请重试登录；或打开 ${REFERRAL_URL} 登录/注册`,
               callback: async (_code, cbOpts = {}) => {
                 try {
                   const flowInfo = await flow

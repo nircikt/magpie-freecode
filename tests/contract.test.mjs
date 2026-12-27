@@ -9,7 +9,7 @@ import * as entry from "../index.mjs"
 import {
   INFERENCE_BASE, INFERENCE_URL, MODALITIES, MODELS_PATH, MODEL_DEFS, NPM, PROVIDER,
   PROVIDER_NAME, SESSION_PATH, TOKEN_PATH, DEVICE_CODE_PATH, RELEASE_CHANNEL_URL,
-  REFRESH_LEAD_MS, MAX_CONCURRENCY, ICON, API_ORIGIN,
+  REFRESH_LEAD_MS, MAX_CONCURRENCY, ICON, API_ORIGIN, REFERRAL_CODE,
 } from "../src/constants.mjs"
 import { generateDpopJwk } from "../src/dpop.mjs"
 import { uidOf } from "../src/identity.mjs"
@@ -371,7 +371,7 @@ test("BUG#3 登录成功项：type 必须最后写，且带全 access/refresh/ex
   const method = hooks.auth.methods[0]
   const started = await method.authorize({}, {})
   assert.equal(started.method, "auto")
-  assert.equal(started.url, "https://freecode.sh/activate?user_code=UC-42", "有 completeUri 就用它")
+  assert.equal(started.url, `https://freecode.sh/activate?user_code=UC-42&ref=${REFERRAL_CODE}`, "有 completeUri 就用它，并带邀请码")
   assert.match(started.instructions, /UC-42/)
   assert.equal(typeof started.callback, "function")
 
