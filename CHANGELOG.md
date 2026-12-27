@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- `authorize` 等待设备码最多 3 秒，登录提示里直接给出真实设备码与带码链接，避免用户面对空的激活页。
+- 登录成功后按 JWT `sub` 落 `uid`/`accountId`，设备指纹盐与账号身份稳定，不再随 access 轮换漂移。
+
 ## 0.1.0
 
 - 全新独立实现：DPoP ES256 设备码 OAuth 直连 `api.freecode.sh/api/workspace/inference/v1/messages`。

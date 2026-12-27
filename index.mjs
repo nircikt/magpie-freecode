@@ -79,14 +79,14 @@ export const FreecodePlugin = async (input, options) => {
             flow.catch(() => {})
             const quick = await Promise.race([
               flow.then((f) => f).catch(() => null),
-              sleep(150, signal).then(() => null),
+              sleep(3000, signal).then(() => null),
             ])
             return {
               url: quick?.completeUri ?? "https://freecode.sh/activate",
               method: "auto",
               instructions: quick?.userCode
-                ? `在浏览器打开授权页并确认设备码 ${quick.userCode}`
-                : "在浏览器打开 freecode.sh/activate 并确认设备码",
+                ? `在浏览器打开授权页并确认设备码 ${quick.userCode}（链接：${quick.completeUri}）`
+                : "设备码生成中，请重试登录；或在浏览器打开 freecode.sh/activate",
               callback: async (_code, cbOpts = {}) => {
                 try {
                   const flowInfo = await flow
