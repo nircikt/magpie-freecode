@@ -1,0 +1,147 @@
+// OAuth 2.0 device authorization (DPoP-bound) + device registration + version sync.
+
+import {
+  DEVICE_CODE_PATH, TOKEN_PATH, SESSION_PATH, RELEASE_CHANNEL_URL,
+  CLIENT_ID, SCOPE, RESOURCE, DEVICE_POLL_INTERVAL_MS, DEVICE_POLL_DEADLINE_MS,
+  DEFAULT_CLIENT_VERSION, DEFAULT_ENGINE_VERSION,
+} from "./constants.mjs"
+import { dpopHeaders, generateDpopJwk } from "./dpop.mjs"
+import { deviceHeaders } from "./identity.mjs"
+import { readErrorBody } from "./errors.mjs"
+
+export const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) return reject(new DOMException("aborted", "AbortError"))
+  const t = setTimeout(() => { signal?.removeEventListener?.("abort", onAbort); resolve() }, ms)
+  const onAbort = () => { clearTimeout(t); reject(new DOMException("aborted", "AbortError")) }
+  signal?.addEventListener?.("abort", onAbort, { once: true })
+})
+
+export const TERMINAL_DEVICE_ERRORS = new Set([
+  "access_denied", "expired_token", "invalid_grant", "invalid_client", "unauthorized_client",
+])
+
+export async function startDevice(fetchImpl) {
+  const res = await fetchImpl(DEVICE_CODE_PATH, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ client_id: CLIENT_ID, scope: SCOPE, resource: RESOURCE }),
+  })
+  const body = await readErrorBody(res)
+  if (!res.ok || !body?.device_code) {
+    throw new Error(`无法创建设备授权：${body?.error_description ?? body?.error ?? res.status}`)
+  }
+  return {
+    deviceCode: body.device_code,
+    userCode: body.user_code,
+    uri: body.verification_uri ?? "https://freecode.sh/activate",
+    completeUri: body.verification_uri_complete ??
+      `${body.verification_uri ?? "https://freecode.sh/activate"}?user_code=${encodeURIComponent(body.user_code ?? "")}`,
+    interval: Math.max(2, Number(body.interval) || 5) * 1000,
+    expiresIn: Math.max(60, Number(body.expires_in) || 900) * 1000,
+  }
+}
+
+async function tokenRequest(fetchImpl, params, jwk) {
+  const headers = await dpopHeaders({
+    jwk, method: "POST", url: TOKEN_PATH,
+    extra: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+  })
+  const res = await fetchImpl(TOKEN_PATH, {
+    method: "POST",
+    headers,
+    body: new URLSearchParams({ client_id: CLIENT_ID, ...params }).toString(),
+  })
+  const body = await readErrorBody(res)
+  return { status: res.status, body }
+}
+
+export async function pollDeviceToken(fetchImpl, flow, { jwk, signal } = {}) {
+  const key = jwk || await generateDpopJwk()
+  const deadline = Date.now() + Math.min(flow.expiresIn || DEVICE_POLL_DEADLINE_MS, DEVICE_POLL_DEADLINE_MS)
+  let interval = Math.max(DEVICE_POLL_INTERVAL_MS, flow.interval || DEVICE_POLL_INTERVAL_MS)
+  let transient = 0
+  while (Date.now() < deadline) {
+    if (signal?.aborted) throw new DOMException("aborted", "AbortError")
+    const { status, body } = await tokenRequest(fetchImpl, {
+      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      device_code: flow.deviceCode,
+    }, key)
+    if (status === 200 && body?.access_token) {
+      return {
+        access: body.access_token,
+        refresh: body.refresh_token,
+        expires: Number.isFinite(body.expires_in) ? Date.now() + Math.min(body.expires_in, 3600) * 1000 : Date.now() + 55 * 60_000,
+        dpopJwk: key,
+      }
+    }
+    const err = String(body?.error ?? "")
+    if (err === "authorization_pending") { /* keep polling */ }
+    else if (err === "slow_down") interval += 5000
+    else if (TERMINAL_DEVICE_ERRORS.has(err)) throw new Error(`设备授权失败：${err}`)
+    else if (status >= 500 || !err) {
+      transient += 1
+      if (transient > 3) throw new Error(`设备授权令牌请求失败：HTTP ${status} ${body?.error_description ?? err}`)
+    } else {
+      throw new Error(`设备授权失败：${err} ${body?.error_description ?? ""}`.trim())
+    }
+    await sleep(interval, signal)
+  }
+  throw new Error("设备授权超时，请重新登录")
+}
+
+export async function refreshAccessToken(fetchImpl, refresh, jwk) {
+  if (!refresh || !jwk) throw new Error("缺少 refresh_token 或 DPoP 密钥")
+  const { status, body } = await tokenRequest(fetchImpl, {
+    grant_type: "refresh_token",
+    refresh_token: refresh,
+  }, jwk)
+  if (status !== 200 || !body?.access_token) {
+    const err = new Error(`令牌续期失败：${body?.error ?? status}`)
+    if (TERMINAL_DEVICE_ERRORS.has(String(body?.error)) || status === 401) err.signIn = "expired"
+    throw err
+  }
+  return {
+    access: body.access_token,
+    refresh: body.refresh_token ?? refresh,
+    expires: Number.isFinite(body.expires_in) ? Date.now() + Math.min(body.expires_in, 3600) * 1000 : Date.now() + 55 * 60_000,
+  }
+}
+
+export async function registerDevice(fetchImpl, { auth, versionState }) {
+  const headers = await dpopHeaders({
+    jwk: auth.dpopJwk,
+    method: "GET",
+    url: SESSION_PATH,
+    accessToken: auth.access ?? auth.key,
+    extra: { accept: "application/json", ...deviceHeaders({ auth, versionState }) },
+  })
+  const res = await fetchImpl(SESSION_PATH, { method: "GET", headers })
+  const body = await readErrorBody(res)
+  if (!res.ok || body === null || body === undefined) {
+    const err = new Error(`设备登记失败：${body?.error ?? res.status}`)
+    err.code = body?.error ?? "device_verification_required"
+    throw err
+  }
+  return body
+}
+
+export async function syncVersion(fetchImpl) {
+  const res = await fetchImpl(RELEASE_CHANNEL_URL, { method: "GET" })
+  if (!res.ok) return null
+  const body = await res.json().catch(() => null)
+  let manifest = body?.manifest
+  if (typeof manifest !== "string") return null
+  try {
+    const decoded = JSON.parse(Buffer.from(manifest, "base64").toString("utf8"))
+    if (!decoded?.version || !decoded?.engineVersion) return null
+    return { clientVersion: decoded.version, engineVersion: decoded.engineVersion }
+  } catch { return null }
+}
+
+export function versionSnapshot() {
+  return {
+    clientVersion: DEFAULT_CLIENT_VERSION,
+    engineVersion: DEFAULT_ENGINE_VERSION,
+    lastSyncAt: 0,
+  }
+}

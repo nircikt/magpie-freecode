@@ -1,0 +1,48 @@
+// Shared authenticated fetch: strips host placeholder auth, signs with DPoP, adds desktop headers.
+
+import { dpopHeaders } from "./dpop.mjs"
+import { deviceHeaders } from "./identity.mjs"
+
+export function tokenOf(auth) {
+  return auth?.key || auth?.access || ""
+}
+
+export function authRecordOf(auth) {
+  return {
+    access: tokenOf(auth),
+    refresh: auth?.refresh ?? "",
+    dpopJwk: typeof auth?.dpopJwk === "string" ? auth.dpopJwk : (auth?.dpopJwk ?? null),
+    installation: auth?.installation ?? "",
+    uid: auth?.uid ?? auth?.accountId ?? "",
+  }
+}
+
+export async function signedFetch(fetchImpl, { auth, url, method = "GET", body, headers = {}, versionState, signal }) {
+  const token = tokenOf(auth)
+  if (!token || !auth?.dpopJwk) {
+    const err = new Error("请先登录 FreeCode")
+    err.signIn = "expired"
+    throw err
+  }
+  const incoming = {}
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (v === undefined || v === null) continue
+    incoming[k.toLowerCase()] = String(v)
+  }
+  const convKey = incoming["x-magpie-session"] ?? incoming["x-session-id"] ??
+    incoming["prompt_cache_key"] ?? incoming["x-freecode-conversation"] ?? ""
+  const authHeaders = await dpopHeaders({
+    jwk: auth.dpopJwk,
+    method,
+    url,
+    accessToken: token,
+    extra: {
+      ...deviceHeaders({ auth, conversation: convKey, versionState }),
+      ...incoming,
+    },
+  })
+  const init = { method: String(method).toUpperCase(), headers: authHeaders }
+  if (body !== undefined) init.body = body
+  if (signal) init.signal = signal
+  return fetchImpl(url, init)
+}
