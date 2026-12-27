@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4
+
+- **修复 403 `device_verification_required`**：`x-freecode-machine-identity` 的 `c` 组件改成桌面端同款具名对象（`os_machine` / `hardware_uuid` / `hardware_serial` / `hostname` / `system_shape` / `mac[]`），快照字段与指纹公式对齐 `freecode:machine-fingerprint:v1`；实测 get-session 登记后推理返回 200。
+- 身份快照完全由账号 seed 派生（机器名/MAC/序列号不再读真实硬件），换网卡、开 VPN、换硬件都不漂移指纹。
+- 图标换成官网品牌 `freecode.sh/brand/chromatic/mark.svg`。
+
 ## 0.1.3
 
 - 三条登录路：设备码、**浏览器 PKCE 本机回调**（loopback + `code_challenge_method=S256`）、**粘贴凭据 JSON 导入**（`access/refreshToken` + `dpopJwk`，可选 `machineSeed`）。

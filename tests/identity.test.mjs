@@ -72,29 +72,34 @@ test("saltFor 稳定且带账号隔离（同 uid 同 salt，不同 uid 不同 sa
 
 // ---------- identityOf ----------
 
-test("identityOf 两次调用完全一致，q 与宿主 machine-id 强度一致", () => {
+test("identityOf 两次调用完全一致，seed 派生的身份恒为 strong", () => {
   const salt = saltFor({ access: jwtOf({ sub: "user-a" }) })
   const first = identityOf(salt)
   const second = identityOf(salt)
   assert.equal(first.token, second.token, "指纹 token 必须确定性")
   assert.equal(first.fingerprint, second.fingerprint)
-  assert.ok(["strong", "weak"].includes(first.quality))
-  assert.equal(first.quality, machineId() ? "strong" : "weak", "有 machine-id 才是 strong")
+  assert.equal(first.quality, "strong", "machineId + uuid 由 seed 派生，非空即 strong")
   assert.equal(first.quality, second.quality)
   assert.equal(first.token, second.token)
 })
 
-test("identityOf token 是可解码 payload：v/f/q/c 六段组件", () => {
+test("identityOf token 是可解码 payload：v/f/q/c 与桌面同款命名组件", () => {
   const salt = saltFor({ access: "tok-identity" })
   const id = identityOf(salt)
   const payload = JSON.parse(Buffer.from(id.token, "base64url").toString("utf8"))
   assert.equal(payload.v, 1)
   assert.equal(payload.f, id.fingerprint)
   assert.equal(payload.q, id.quality)
-  assert.equal(Array.isArray(payload.c), true)
-  assert.equal(payload.c.length, 6, "cpu/machineId/network/os/runtime/system 六段")
-  for (const part of payload.c) {
-    assert.match(part, /^[A-Za-z0-9_-]{43}$/, "每段是 sha256 的 base64url（32 字节）")
+  assert.equal(Array.isArray(payload.c), false, "桌面契约里 c 是具名对象，不是数组")
+  assert.deepEqual(Object.keys(payload.c).sort(),
+    ["hardware_serial", "hardware_uuid", "hostname", "mac", "os_machine", "system_shape"])
+  for (const [key, part] of Object.entries(payload.c)) {
+    if (key === "mac") {
+      assert.ok(Array.isArray(part) && part.length >= 1)
+      for (const one of part) assert.match(one, /^[A-Za-z0-9_-]{43}$/)
+    } else {
+      assert.match(part, /^[A-Za-z0-9_-]{43}$/, `${key} 是 sha256 的 base64url（32 字节）`)
+    }
   }
   assert.match(id.fingerprint, /^[A-Za-z0-9_-]{43}$/)
 })
@@ -105,7 +110,7 @@ test("不同账号身份 token 不同（设备级限流互不串号）", () => {
   assert.notEqual(a.token, b.token)
   assert.notEqual(a.fingerprint, b.fingerprint)
   const pa = JSON.parse(Buffer.from(a.token, "base64url").toString("utf8"))
-  assert.notEqual(pa.c[0], JSON.parse(Buffer.from(b.token, "base64url").toString("utf8")).c[0])
+  assert.notEqual(pa.c.os_machine, JSON.parse(Buffer.from(b.token, "base64url").toString("utf8")).c.os_machine)
 })
 
 test("snapshotOf 结构与 hmacUuid 形状", () => {
@@ -114,12 +119,16 @@ test("snapshotOf 结构与 hmacUuid 形状", () => {
     assert.equal(key in snap, true, `快照必须有 ${key}`)
   }
   assert.equal(typeof snap.cpu.cores, "number")
-  assert.equal(snap.cpu.platform, platform())
-  assert.equal(snap.cpu.arch, arch())
+  assert.equal(typeof snap.cpu.brand, "string")
+  assert.equal(snap.os.platform, platform())
+  assert.equal(snap.os.arch, arch())
+  assert.equal(typeof snap.runtime.memoryBucketGiB, "number")
   assert.equal(Array.isArray(snap.network.macAddresses), true)
-  assert.ok(snap.network.macAddresses.length >= 1)
+  assert.equal(snap.network.macAddresses.length, 2)
+  for (const mac of snap.network.macAddresses) assert.match(mac, /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/)
   assert.match(snap.os.hostname, /^freecode-[0-9a-f]{12}$/)
-  assert.equal(typeof snap.system.memory, "number")
+  assert.match(snap.system.serial, /^[0-9A-F]{16}$/)
+  assert.match(snap.system.uuid, /^[0-9A-F]{8}-[0-9A-F]{4}-4[0-9A-F]{3}-8[0-9A-F]{3}-[0-9A-F]{12}$/)
   assert.deepEqual(snapshotOf("salt-snap"), snap, "同 salt 快照必须稳定")
   assert.notDeepEqual(snapshotOf("salt-other").machineId, snap.machineId, "换 salt 必须换哈希")
 })

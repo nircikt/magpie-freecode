@@ -45,7 +45,7 @@ npm run check     # manifest / 编码 / 契约自检
 
 ## 与社区同类插件的差异（2026-12 对照）
 
-- 强在：magpie 宿主契约（`type:"success"` 位置、refresh 合并语义、`X-Magpie-Sign-In` 分层、多账号/多凭据分桶、inflight 去重）、传输可靠性（POST 不重放、403/409 body 只读一次、JSON body 超时、流式空闲看门狗、499 取消）、每账号随机设备种子（硬件/VPN 变化不漂移指纹）、客户端版本自愈（409 `client_update_required` 自动拉 release channel）、三条登录路（设备码 / PKCE 本机回调 / 凭据 JSON 导入）、`cache_control` 断点自动注入与 usage 别名归一、每账号每模型 429 冷却、动态目录权威化（地区受限不补齐）、并发槽位与近 30 天额度窗口、选项覆盖（`clientVersion`/`engineVersion`/`cacheControl`）、发布工程（143 单测 + 498 自检 + CI + 七项发布门）。
+- 强在：magpie 宿主契约（`type:"success"` 位置、refresh 合并语义、`X-Magpie-Sign-In` 分层、多账号/多凭据分桶、inflight 去重）、传输可靠性（POST 不重放、403/409 body 只读一次、JSON body 超时、流式空闲看门狗、499 取消）、每账号随机设备种子（硬件/VPN 变化不漂移指纹）、客户端版本自愈（409 `client_update_required` 自动拉 release channel）、三条登录路（设备码 / PKCE 本机回调 / 凭据 JSON 导入）、`cache_control` 断点自动注入与 usage 别名归一、每账号每模型 429 冷却、动态目录权威化（地区受限不补齐）、并发槽位与近 30 天额度窗口、选项覆盖（`clientVersion`/`engineVersion`/`cacheControl`）、发布工程（143 单测 + 495 自检 + CI + 七项发布门）。
 - 仍未覆盖：OpenCode 2.x 适配层与 sidecar 式多宿主分发、moonqianqiu 式赞助卡片展示闸门（合规路线，见下方风险提示）、本机桌面 relay 登录、浏览器 PKCE 之外的桌面端 session 解密复用。
 - 本插件直连推理端点，绕开官网赞助卡片展示；上游条款可能据此判违规，账号风险自负，请仅单账号自用、不要轮换账号放大额度。
 
@@ -54,6 +54,11 @@ npm run check     # manifest / 编码 / 契约自检
 1. 设备码登录（默认）：终端/面板打印设备码与 `https://freecode.sh/activate?user_code=…` 链接。
 2. 浏览器 PKCE 回调：起 `127.0.0.1` 随机端口 loopback，`S256` 挑战，浏览器确认后自动取码换票。
 3. 粘贴凭据 JSON：`{ "access"|"refreshToken"|"refresh", "dpopJwk": {…}, "machineSeed"?: "…" }`，用于迁移或无浏览器环境。
+
+## 故障排查
+
+- `403 device_verification_required`：`x-freecode-machine-identity` 必须是桌面端同款 `base64url({v,f,q,c})`，其中 `c` 是**具名组件对象**（`os_machine` / `hardware_uuid` / `hardware_serial` / `hostname` / `system_shape` / `mac[]`），`q` 必须为 `strong`。0.1.4 已修正：早前的数组形态会被 `get-session` 放过、但 inference 一律 403。
+- 图标：官网 `https://freecode.sh/brand/chromatic/mark.svg`；`package.json` 是唯一真源，`constants.mjs` 的 `ICON` 从清单派生。
 
 
 ## 许可

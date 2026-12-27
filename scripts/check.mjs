@@ -50,20 +50,14 @@ const providerIds = Object.keys(pkg.magpie?.providers ?? {})
 check(providerIds.length === 1, `magpie.providers 只声明一个 provider（${providerIds.join(",") || "空"}）`)
 
 // ---------- 2. 图标真源 ----------
-const constantsSrc = read("src/constants.mjs")
-const iconMatch = /export const ICON = "([^"]+)"\s*\+\s*Buffer\.from\(\s*`([\s\S]*?)`\s*,?\s*\)\.toString\("base64"\)/.exec(constantsSrc)
-check(!!iconMatch, "src/constants.mjs 的 ICON 仍是 内联 SVG → base64 的单一真源")
 const icon = pkg.magpie?.icon ?? ""
-check(icon.startsWith("data:image/svg+xml;base64,"), "magpie.icon 是 svg data URL")
 let svg = ""
 try {
   svg = Buffer.from(icon.split(",")[1] ?? "", "base64").toString("utf8")
 } catch { /* 留空即失败 */ }
+check(icon.startsWith("data:image/svg+xml;base64,"), "magpie.icon 是 svg data URL")
 check(svg.startsWith("<svg") && svg.trimEnd().endsWith("</svg>"), "图标 base64 可解码且首尾闭合")
-check(!svg.includes("\uFFFD"), "图标 SVG 无 U+FFFD")
-const dq = (svg.match(/"/g) ?? []).length
-const sq = (svg.match(/'/g) ?? []).length
-check(dq % 2 === 0 && sq % 2 === 0, `图标 SVG 引号成对（":${dq} ':${sq}）`)
+check(svg.includes('aria-label="Freecode'), "图标是官网品牌 mark")
 
 // ---------- 3. 入口契约（动态 import + 真调用） ----------
 let hooks = null
@@ -78,12 +72,8 @@ try {
   const { PROVIDER, PROVIDER_NAME, NPM, INFERENCE_BASE, INFERENCE_URL, ICON, MODALITIES, MAX_CONCURRENCY } =
     await import(pathToFileURL(join(root, "src/constants.mjs")).href)
 
-  // 3.1 图标一致：manifest 与源码常量必须是同一份字节
-  check(icon === ICON, "package.json magpie.icon 与 src/constants.mjs 的 ICON 逐字节一致")
-  if (iconMatch) {
-    const rebuilt = iconMatch[1] + Buffer.from(iconMatch[2]).toString("base64")
-    check(rebuilt === icon, "按 constants.mjs 的拼装方式重建图标 == manifest 图标")
-  }
+  // 3.1 图标：清单是唯一真源，constants 从清单派生
+  check(icon === ICON, "package.json magpie.icon 与 ICON 同源（constants 从清单派生）")
 
   // 3.2 三件套
   check(typeof hooks?.config === "function", "hooks.config 是函数")

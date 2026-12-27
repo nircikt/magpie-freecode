@@ -1,3 +1,5 @@
+import { createRequire } from "node:module"
+
 // freecode.sh upstream constants — DPoP inference route (Anthropic Messages wire shape).
 
 export const PROVIDER = "freecode"
@@ -48,9 +50,9 @@ export const MODEL_DEFS = [
   { id: "ergo", name: "Ergo", context: 200_000, output: 32768, reasoning: false, attachment: false },
 ]
 
-export const ICON = "data:image/svg+xml;base64," + Buffer.from(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="28" fill="#0f172a"/><path d="M34 90V38h14l16 28 16-28h14v52H78V60L64 84 50 60v30z" fill="#38bdf8"/></svg>`,
-).toString("base64")
+const pkgIcon = createRequire(import.meta.url)("../package.json").magpie.icon
+
+export const ICON = pkgIcon
 
 export function modelEntry(def, dynamic = false) {
   const caps = def.attachment ? IMAGE_OK : TEXT_ONLY

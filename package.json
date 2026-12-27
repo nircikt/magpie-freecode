@@ -1,6 +1,6 @@
 {
   "name": "magpie-freecode",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Clean-room magpie provider plugin for freecode.sh over DPoP-bound Anthropic Messages inference",
   "type": "module",
   "main": "./index.mjs",
@@ -12,18 +12,40 @@
   },
   "homepage": "https://github.com/nircikt/magpie-freecode",
   "bugs": "https://github.com/nircikt/magpie-freecode/issues",
-  "engines": { "node": "^22.19.0 || >=24.0.0" },
-  "files": ["index.mjs", "src", "scripts/check.mjs", "tests", "README.md", "CHANGELOG.md", "LICENSE"],
-  "keywords": ["magpie", "magpie-plugin", "freecode", "freecode.sh", "dpop", "provider", "anthropic-messages"],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "files": [
+    "index.mjs",
+    "src",
+    "scripts/check.mjs",
+    "tests",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "freecode",
+    "freecode.sh",
+    "dpop",
+    "provider",
+    "anthropic-messages"
+  ],
   "magpie": {
     "name": "Freecode",
-    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4Ij48cmVjdCB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCIgcng9IjI4IiBmaWxsPSIjMGYxNzJhIi8+PHBhdGggZD0iTTM0IDkwVjM4aDE0bDE2IDI4IDE2LTI4aDE0djUySDc4VjYwTDY0IDg0IDUwIDYwdjMweiIgZmlsbD0iIzM4YmRmOCIvPjwvc3ZnPg==",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjIxIDIxIDIxNCAyMTQiIHJvbGU9ImltZyIgYXJpYS1sYWJlbD0iRnJlZWNvZGUgdXByaWdodCBzaGVsbCBvbiBDcmlzcCBwbGF0ZXMiPjxtZXRhZGF0YT5TaGVsbCBkZXJpdmVkIGZyb20gb2ZmaWNpYWwgQmFzaCBhcnR3b3JrLCBjb3B5cmlnaHQgMjAxNiBGcmVlIFNvZnR3YXJlIEZvdW5kYXRpb247IGRlc2lnbmVkIGJ5IFByb3NwZWN0T25lLiBNb2RpZmllZCBmb3IgRnJlZWNvZGUuIGh0dHBzOi8vZ2l0aHViLmNvbS9vZGIvb2ZmaWNpYWwtYmFzaC1sb2dvIC4gRnJlZSBBcnQgTGljZW5zZSAxLjMgaHR0cHM6Ly9hcnRsaWJyZS5vcmcvbGljZW5jZS9sYWwvZW4vIC48L21ldGFkYXRhPjx0aXRsZT5mcmVlY29kZSDigJQgQ2hyb21hdGljIENyaXNwIHN0dWR5PC90aXRsZT48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9InVwcmlnaHQtc2VsZWN0ZWQiIHgxPSIxNC44NjI5MTUwMTAxNTIzOTIiIHkxPSIxNC44NjI5MTUwMTAxNTI0MDYiIHgyPSIyNDEuMTM3MDg0OTg5ODQ3NiIgeTI9IjI0MS4xMzcwODQ5ODk4NDc2IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0YwNEM3OCIvPjxzdG9wIG9mZnNldD0iMjUlIiBzdG9wLWNvbG9yPSIjRjJBQjQzIi8+PHN0b3Agb2Zmc2V0PSI1MCUiIHN0b3AtY29sb3I9IiM5RkQzNDgiLz48c3RvcCBvZmZzZXQ9Ijc1JSIgc3RvcC1jb2xvcj0iIzI3QzBENCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzY5NTVFRCIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxyZWN0IHg9IjQ1IiB5PSIyMSIgd2lkdGg9IjE5MCIgaGVpZ2h0PSIxOTAiIHJ4PSIyOCIgZmlsbD0idXJsKCN1cHJpZ2h0LXNlbGVjdGVkKSIvPjxyZWN0IHg9IjIxIiB5PSI0NSIgd2lkdGg9IjE5MCIgaGVpZ2h0PSIxOTAiIHJ4PSIyOCIgZmlsbD0iIzA5MEQwRiIvPjxzdmcgeD0iNTIiIHk9Ijg1LjEyNTc3ODMzMTI1Nzc4IiB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEwOS43NDg0NDMzMzc0ODQ0MyIgdmlld0JveD0iMjcyLjggMjg1LjUgMTYwLjYgMTM3LjciIG92ZXJmbG93PSJ2aXNpYmxlIj48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgwIDQuMDY3MzA1NjM1NDk2NDk2KSB0cmFuc2xhdGUoMzIwIDM1NC4zNSkgc2NhbGUoMC45MiAwLjk0KSB0cmFuc2xhdGUoLTMyMCAtMzU0LjM1KSI+PHBhdGggZmlsbD0iI2ZmZiIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMzIwIDM1NSkgbWF0cml4KDEgMCAwIDEgMCAwKSBzY2FsZSgxLjExIDAuOTIpIG1hdHJpeCgxLjE4NjgzMDM1NzE0Mjg1NzMgMC41OTM0NDA1OTQwNTk0MDU3IDAgMSAwIDApIHRyYW5zbGF0ZSgtMzIwIC0zNTUpIiBkPSJNMzIxLjEsMjgzLjJjMS4zLTAuNywyLjQsMC4yLDIuNCwxLjlsMC4xLDEzLjljNS44LTIuMywxMC45LTIuOSwxNS41LTEuOWMxLDAuMywxLjQsMS42LDEsMy4ybC0zLjEsMTIuMwoJCQkJCQljLTAuMiwwLjktMC44LDEuOS0xLjQsMi41Yy0wLjMsMC4zLTAuNSwwLjUtMC44LDAuNmMtMC40LDAuMi0wLjgsMC4zLTEuMiwwLjJjLTIuMS0wLjUtNy4xLTEuNi0xNC45LDIuNAoJCQkJCQljLTguMiw0LjItMTEuMSwxMS4zLTExLDE2LjZjMC4xLDYuMywzLjMsOC4zLDE0LjUsOC40YzE0LjksMC4yLDIxLjQsNi44LDIxLjUsMjEuOGMwLjIsMTQuOC03LjcsMzAuNi0xOS44LDQwLjRsMC4zLDEzLjgKCQkJCQkJYzAsMS43LTEuMSwzLjYtMi40LDQuMmwtOC4yLDQuN2MtMS4zLDAuNy0yLjQtMC4xLTIuNC0xLjhsLTAuMS0xMy42Yy03LDIuOS0xNC4xLDMuNi0xOC42LDEuOGMtMC45LTAuMy0xLjItMS42LTAuOS0zbDMtMTIuNQoJCQkJCQljMC4yLTEsMC44LTIsMS41LTIuNmMwLjMtMC4yLDAuNS0wLjQsMC44LTAuNmMwLjUtMC4yLDAuOS0wLjMsMS4zLTAuMWM0LjksMS42LDExLjEsMC45LDE3LjEtMi4yYzcuNi0zLjksMTIuNy0xMS42LDEyLjYtMTkuNAoJCQkJCQljLTAuMS03LTMuOS05LjktMTMuMS0xMGMtMTEuNywwLTIyLjctMi4zLTIyLjktMTkuNmMtMC4xLTE0LjIsNy4zLTI5LDE5LTM4LjRsLTAuMS0xMy45YzAtMS43LDEtMy42LDIuNC00LjNMMzIxLjEsMjgzLjJ6Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDAgMCkgdHJhbnNsYXRlKDM5MiA0MDcpIHNjYWxlKDAuOTQgMSkgdHJhbnNsYXRlKC0zOTIgLTQwNykiPjxwYXRoIGZpbGw9IiNmZmYiIHRyYW5zZm9ybT0idHJhbnNsYXRlKC0xIC0xOSkgdHJhbnNsYXRlKDM3Mi45MzI2MzM5Mjg1NzE1IDQyMi44NjAyNDE0Mzg5Mjc0Nikgc2NhbGUoMS4xIDEpIHRyYW5zbGF0ZSgtMzcyLjkzMjYzMzkyODU3MTUgLTQyMi44NjAyNDE0Mzg5Mjc0NikgdHJhbnNsYXRlKDMyMCAzNTUpIG1hdHJpeCgxLjE4NjgzMDM1NzE0Mjg1NzMgMC42MDIyNDc1NjU4OTUyMzQ4IDAgMSAwIDApIHRyYW5zbGF0ZSgtMzIwIC0zNTUpIiBkPSJNNDA2LjgsMzcxLjhsLTQwLjMsMjQuMWMtMS4xLDAuNi0xLjksMS4zLTEuOSwyLjZ2MTAuNWMwLDEuMywwLjksMS44LDEuOSwxLjJsNDAuOS0yNC44CgkJCQkJCWMxLjEtMC42LDEuMi0xLjgsMS4yLTMuMVYzNzNDNDA4LjcsMzcxLjcsNDA3LjgsMzcxLjIsNDA2LjgsMzcxLjh6Ii8+PC9nPjwvc3ZnPjwvc3ZnPgo=",
     "summary": {
       "zh": "以 DPoP 设备码直连 freecode.sh 推理端点，在 magpie 中使用账号自带的免费模型。",
       "en": "DPoP device-code sign-in straight to freecode.sh inference in magpie."
     },
     "providers": {
-      "freecode": { "id": "freecode", "name": "Freecode", "website": "https://freecode.sh" }
+      "freecode": {
+        "id": "freecode",
+        "name": "Freecode",
+        "website": "https://freecode.sh"
+      }
     },
     "maxConcurrency": 4,
     "options": {
