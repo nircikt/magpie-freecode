@@ -12,7 +12,7 @@ import { createHmac, createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { homedir, platform, arch, cpus, totalmem } from "node:os"
-import { DEFAULT_CLIENT_VERSION, DEFAULT_ENGINE_VERSION } from "./constants.mjs"
+import { identityHeaders } from "./opencode2.mjs"
 
 const SEP = String.fromCharCode(0)
 const b64u = (buf) => Buffer.from(buf).toString("base64url")
@@ -180,19 +180,13 @@ export function deviceHeaders(opts) {
   const auth = o.auth
   const salt = saltFor(auth)
   const id = identityOf(salt, seedOf(auth))
-  const clientVersion = o.versionState?.clientVersion || DEFAULT_CLIENT_VERSION
-  const engineVersion = o.versionState?.engineVersion || DEFAULT_ENGINE_VERSION
-  return {
-    "user-agent": "opencode/latest/" + engineVersion + "/cli",
-    "x-freecode-version": clientVersion,
-    "x-freecode-platform": platform(),
-    "x-freecode-architecture": arch(),
-    "x-freecode-device-label": "freecode-magpie",
-    "x-freecode-timezone": "Asia/Shanghai",
-    "x-freecode-installation": installationOf(salt),
-    "x-freecode-surface": "desktop",
-    "x-freecode-desktop-funded-catalog": "1",
-    "x-freecode-machine-identity": id.token,
-    ...conversationHeaders(o.conversation || ""),
-  }
+  return identityHeaders({
+    versionState: o.versionState,
+    platform: platform(),
+    arch: arch(),
+    timezone: "Asia/Shanghai",
+    installation: installationOf(salt),
+    machineIdentity: id.token,
+    conversationHeaders: conversationHeaders(o.conversation || ""),
+  })
 }

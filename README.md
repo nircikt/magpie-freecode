@@ -29,6 +29,15 @@ magpie quota freecode
 | 并发 | `maxConcurrency: 4`（与上游单账号 4 路在途一致） |
 | 能力边界 | 输入上下文 1,048,576 / 输出 32,768 / 原生工具调用 / thinking / 图片输入 |
 
+## OpenCode 2.x 适配层
+
+`src/opencode2.mjs` 集中定义「上游看到的客户端」，其余模块只消费它，不各写一套规则：
+
+- **客户端身份**：`user-agent: opencode/latest/<engine>/cli`、`x-freecode-version`、`x-freecode-surface: desktop`、设备指纹与安装号；版本号来自 release channel，升级只改这里。
+- **宿主头策略**：`splitHeaders()` 把 `user-agent`、`x-freecode-*`、`x-stainless-*`、`x-api-key`、`authorization` 等归适配层独占，宿主/调用方覆盖不了（这正是 `403 desktop_client_required` 的成因）；`anthropic-version`、`x-magpie-session` 等协议头照常透传。
+- **请求体整形**：`max_tokens` 钳到 32768、`thinking.budget_tokens` 不得超上限、去掉 `mcp_servers` / `service_tier` 这类宿主私有字段；合规请求逐字节原样转发。
+- **可诊断**：`compatReport()` 输出当前适配层规则，`scripts/check.mjs` 每次发布前断言这几条契约。
+
 ## 错误语义
 
 - `401` + `X-Magpie-Sign-In: expired`：仅终局鉴权失败（凭据失效、设备被撤销）才标账号掉登录。

@@ -190,6 +190,28 @@ try {
   })
   await (await clampRelay(INFERENCE_URL, { method: "POST", body: JSON.stringify({ max_tokens: 100_000 }) })).text()
   check(forwarded?.max_tokens === 32768, `max_tokens 钳到 32768（实际 ${forwarded?.max_tokens}）`)
+
+  // 3.7 OpenCode 2.x 适配层：客户端身份 / 宿主头策略 / 请求体整形
+  const oc = await import(pathToFileURL(join(root, "src/opencode2.mjs")).href)
+  check(oc.ADAPTER_ID === "opencode-2" && oc.ADAPTER_VERSION === "1", "适配层标识 opencode-2/1")
+  check(oc.MAX_OUTPUT_TOKENS === 32768, "适配层输出上限 32768")
+  const uaHeaders = oc.identityHeaders({ versionState: { engineVersion: "2.5.1", clientVersion: "c" } })
+  check(uaHeaders["user-agent"] === "opencode/latest/2.5.1/cli", "适配层 UA 固定为 opencode/latest/<engine>/cli")
+  check(uaHeaders["x-freecode-surface"] === "desktop", "适配层声明 desktop 面")
+  const split = oc.splitHeaders({ "user-agent": "Anthropic/JS", "x-stainless-runtime": "node",
+    "x-api-key": "k", "anthropic-version": "2023-06-01", "x-magpie-session": "s" })
+  check(split.passthrough["user-agent"] === undefined && split.passthrough["x-api-key"] === undefined,
+    "宿主 UA / 本地 key 不透传")
+  check(split.passthrough["anthropic-version"] === "2023-06-01" && split.passthrough["x-magpie-session"] === "s",
+    "协议头与会话头照常透传")
+  const shaped = oc.shapeRequestBody(JSON.stringify({ max_tokens: 99_999, thinking: { budget_tokens: 99_999 },
+    mcp_servers: [], service_tier: "auto", messages: [] }))
+  const shapedObj = JSON.parse(shaped.body)
+  check(shaped.changed && shapedObj.max_tokens === 32768 && shapedObj.thinking.budget_tokens === 32768,
+    "适配层收敛 max_tokens / thinking 预算")
+  check(!("mcp_servers" in shapedObj) && !("service_tier" in shapedObj), "适配层去掉宿主私有字段")
+  check(read("src/identity.mjs").includes("from \"./opencode2.mjs\""), "identity 身份头由适配层统一产出")
+  check(read("src/client.mjs").includes("splitHeaders"), "client 头部策略由适配层统一裁定")
 } catch (error) {
   problems.push(`入口契约/运行时自检抛错：${error?.stack ?? error}`)
 }

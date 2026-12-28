@@ -2,6 +2,7 @@
 
 import { dpopHeaders } from "./dpop.mjs"
 import { deviceHeaders } from "./identity.mjs"
+import { splitHeaders } from "./opencode2.mjs"
 
 export function tokenOf(auth) {
   return auth?.key || auth?.access || ""
@@ -31,12 +32,8 @@ export async function signedFetch(fetchImpl, { auth, url, method = "GET", body, 
   }
   const convKey = incoming["x-magpie-session"] ?? incoming["x-session-id"] ??
     incoming["prompt_cache_key"] ?? incoming["x-freecode-conversation"] ?? ""
-  // 客户端的 UA/SDK 头不能覆盖桌面设备身份：上游按 UA 判定客户端类型，被覆盖会 403 desktop_client_required。
-  const passthrough = {}
-  for (const [k, v] of Object.entries(incoming)) {
-    if (/^(user-agent|x-freecode-|x-stainless-|x-api-key|authorization|host|content-length|accept-encoding)/.test(k)) continue
-    passthrough[k] = v
-  }
+  // 归适配层所有的头（UA / SDK 指纹 / 本地 key）一律丢弃，身份头最后写入，宿主覆盖不了。
+  const { passthrough } = splitHeaders(incoming)
   const authHeaders = await dpopHeaders({
     jwk: auth.dpopJwk,
     method,

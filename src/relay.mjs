@@ -5,6 +5,7 @@ import { signedFetch, tokenOf } from "./client.mjs"
 import { toMagpieError, readErrorBody, jsonError } from "./errors.mjs"
 import { registerDevice, syncVersion } from "./oauth.mjs"
 import { activeCooldown, noteCooldown, cooldownForError } from "./cooldown.mjs"
+import { shapeRequestBody } from "./opencode2.mjs"
 
 const TTFB_MS = 60_000
 const IDLE_MS = 120_000
@@ -70,24 +71,19 @@ function normalizeUsage(u) {
 }
 
 function normalizeBody(body, cacheControl) {
-  if (body == null) return body
-  if (typeof body !== "string" && !(body instanceof Uint8Array) && typeof body !== "object") return body
+  const shaped = shapeRequestBody(body, { maxOutputTokens: MAX_OUTPUT })
+  if (!shaped.changed && cacheControl !== true) {
+    if (body == null || typeof body === "string" || body instanceof Uint8Array) return shaped.body
+    return typeof body === "object" ? JSON.stringify(body) : shaped.body
+  }
   try {
-    const text = typeof body === "string" ? body :
-      body instanceof Uint8Array ? Buffer.from(body).toString("utf8") : null
-    const obj = text !== null ? JSON.parse(text) : body
-    let mutated = false
-    if (obj && typeof obj === "object" && Number(obj.max_tokens) > MAX_OUTPUT) {
-      obj.max_tokens = MAX_OUTPUT
-      mutated = true
-    }
-    if (obj && typeof obj === "object" && cacheControl === true) {
-      applyCacheControl(obj)
-      mutated = true
-    }
-    if (!mutated) return text !== null ? body : JSON.stringify(obj)
+    const text = typeof shaped.body === "string" ? shaped.body
+      : shaped.body instanceof Uint8Array ? Buffer.from(shaped.body).toString("utf8")
+      : JSON.stringify(shaped.body)
+    const obj = JSON.parse(text)
+    if (cacheControl === true) applyCacheControl(obj)
     return JSON.stringify(obj)
-  } catch { return body }
+  } catch { return shaped.body ?? body }
 }
 
 function passthroughHeaders(res) {
