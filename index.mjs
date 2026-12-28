@@ -15,7 +15,7 @@ import {
   syncVersion, versionSnapshot, sleep, startPkce, exchangePkceToken,
 } from "./src/oauth.mjs"
 import { createRelay } from "./src/relay.mjs"
-import { createCatalog } from "./src/catalog.mjs"
+import { createCatalog, markUnverified } from "./src/catalog.mjs"
 import { createUsageReader } from "./src/usage.mjs"
 import { jsonError } from "./src/errors.mjs"
 import { _resetCooldowns, activeCooldown, noteCooldown } from "./src/cooldown.mjs"
@@ -70,6 +70,9 @@ export const FreecodePlugin = async (input, options) => {
   if (typeof opts.clientVersion === "string" && opts.clientVersion.trim()) versionState.clientVersion = opts.clientVersion.trim()
   if (typeof opts.engineVersion === "string" && opts.engineVersion.trim()) versionState.engineVersion = opts.engineVersion.trim()
   const cacheControl = opts.cacheControl !== false
+  const maxConcurrency = Number.isFinite(Number(opts.maxConcurrency)) && Number(opts.maxConcurrency) > 0
+    ? Math.floor(Number(opts.maxConcurrency))
+    : MAX_CONCURRENCY
   machineId() // prewarm once at load, never block the request hot path (2500ms reg.exe)
   let versionSyncAt = 0
   const ensureVersion = async () => {
@@ -86,6 +89,7 @@ export const FreecodePlugin = async (input, options) => {
   const catalog = createCatalog({ fetchImpl, versionState })
   const usage = createUsageReader({ fetchImpl, versionState })
   const replay = new Map()
+  const refreshing = new Map()
   const makeRecord = (token) => ({
     access: token.access,
     refresh: token.refresh,
@@ -110,7 +114,7 @@ export const FreecodePlugin = async (input, options) => {
     auth: {
       provider: PROVIDER,
       icon: ICON,
-      maxConcurrency: MAX_CONCURRENCY,
+      maxConcurrency,
       refreshLead: REFRESH_LEAD_MS,
 
       methods: [
@@ -206,7 +210,7 @@ export const FreecodePlugin = async (input, options) => {
         if (!tokenOf(auth) || !parseJwk(auth?.dpopJwk)) return { ...base, fetch: notSignedIn }
         const relay = createRelay({
           fetchImpl, getAuth: async () => parsedAuth(await getAuth()), versionState,
-          options: { cacheControl, cooldown: true },
+          options: { cacheControl, cooldown: true, concurrency: true, maxConcurrency },
         })
         return { ...base, fetch: relay }
       },
@@ -222,18 +226,24 @@ export const FreecodePlugin = async (input, options) => {
           const token = auth.refresh
           const cached = replay.get(token)
           if (cached && Date.now() - cached.at < 60_000) return cached.value
-          try {
-            const fresh = await refreshAccessToken(fetchImpl, token, jwk)
-            const result = { ...fresh }
-            replay.set(token, { at: Date.now(), value: result })
-            if (replay.size > 128) replay.delete(replay.keys().next().value)
-            // The refresh token is already consumed upstream; never discard the fresh access.
-            await registerDevice(fetchImpl, { auth: { ...auth, ...result }, versionState }).catch(() => null)
-            return result
-          } catch (err) {
-            if (err?.signIn === "expired") throw Object.assign(new Error("FreeCode 登录已过期，请重新登录"), { signIn: "expired" })
-            return
-          }
+          const inflight = refreshing.get(token)
+          if (inflight) return inflight
+          const work = (async () => {
+            try {
+              const fresh = await refreshAccessToken(fetchImpl, token, jwk)
+              const result = { ...fresh }
+              replay.set(token, { at: Date.now(), value: result })
+              if (replay.size > 128) replay.delete(replay.keys().next().value)
+              // The refresh token is already consumed upstream; never discard the fresh access.
+              await registerDevice(fetchImpl, { auth: { ...auth, ...result }, versionState }).catch(() => null)
+              return result
+            } catch (err) {
+              if (err?.signIn === "expired") throw Object.assign(new Error("FreeCode 登录已过期，请重新登录"), { signIn: "expired" })
+              return
+            }
+          })().finally(() => { refreshing.delete(token) })
+          refreshing.set(token, work)
+          return work
         })
       },
 
@@ -250,7 +260,7 @@ export const FreecodePlugin = async (input, options) => {
         if (auth && tokenOf(auth)) {
           return catalog.read(async () => auth, ctx)
         }
-        return modelsForProvider()
+        return markUnverified(modelsForProvider())
       },
     },
 

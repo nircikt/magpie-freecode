@@ -9,7 +9,7 @@ import {
 import { createServer } from "node:http"
 import { createHash, randomBytes } from "node:crypto"
 import { dpopHeaders, generateDpopJwk } from "./dpop.mjs"
-import { deviceHeaders } from "./identity.mjs"
+import { deviceHeaders, uidOf } from "./identity.mjs"
 import { readErrorBody } from "./errors.mjs"
 
 export const sleep = (ms, signal) => new Promise((resolve, reject) => {
@@ -110,35 +110,86 @@ export async function refreshAccessToken(fetchImpl, refresh, jwk) {
   }
 }
 
-export async function registerDevice(fetchImpl, { auth, versionState }) {
-  const headers = await dpopHeaders({
-    jwk: auth.dpopJwk,
-    method: "GET",
-    url: SESSION_PATH,
-    accessToken: auth.access ?? auth.key,
-    extra: { accept: "application/json", ...deviceHeaders({ auth, versionState }) },
-  })
-  const res = await fetchImpl(SESSION_PATH, { method: "GET", headers })
-  const body = await readErrorBody(res)
-  if (!res.ok || body === null || body === undefined) {
-    const err = new Error(`设备登记失败：${body?.error ?? res.status}`)
-    err.code = body?.error ?? "device_verification_required"
-    throw err
-  }
-  return body
+// 同一 fetchImpl 为一域（一个插件实例）：成功缓存 6h、失败 30s，并发合并成一次请求。
+const VERSION_OK_TTL_MS = 6 * 60 * 60_000
+const VERSION_FAIL_TTL_MS = 30_000
+const DEVICE_OK_TTL_MS = 10 * 60_000
+let versionStates = new WeakMap()
+let deviceStates = new WeakMap()
+
+export function _resetSelfHealCaches() {
+  versionStates = new WeakMap()
+  deviceStates = new WeakMap()
 }
 
-export async function syncVersion(fetchImpl) {
-  const res = await fetchImpl(RELEASE_CHANNEL_URL, { method: "GET" })
-  if (!res.ok) return null
-  const body = await res.json().catch(() => null)
-  let manifest = body?.manifest
-  if (typeof manifest !== "string") return null
-  try {
-    const decoded = JSON.parse(Buffer.from(manifest, "base64").toString("utf8"))
-    if (!decoded?.version || !decoded?.engineVersion) return null
-    return { clientVersion: decoded.version, engineVersion: decoded.engineVersion }
-  } catch { return null }
+export async function registerDevice(fetchImpl, { auth, versionState }, { now = Date.now() } = {}) {
+  const key = createHash("sha256")
+    .update(String(uidOf(auth ?? {})) + "|" + String(auth?.machineSeed ?? ""))
+    .digest("hex").slice(0, 16)
+  let table = deviceStates.get(fetchImpl)
+  if (!table) { table = new Map(); deviceStates.set(fetchImpl, table) }
+  let entry = table.get(key)
+  if (!entry) { entry = { at: 0, body: null, inflight: null }; table.set(key, entry) }
+  if (entry.at && now - entry.at < DEVICE_OK_TTL_MS) return entry.body
+  if (entry.inflight) return entry.inflight
+
+  const work = (async () => {
+    const headers = await dpopHeaders({
+      jwk: auth.dpopJwk,
+      method: "GET",
+      url: SESSION_PATH,
+      accessToken: auth.access ?? auth.key,
+      extra: { accept: "application/json", ...deviceHeaders({ auth, versionState }) },
+    })
+    const res = await fetchImpl(SESSION_PATH, { method: "GET", headers })
+    const body = await readErrorBody(res)
+    if (!res.ok || body === null || body === undefined) {
+      const err = new Error(`设备登记失败：${body?.error ?? res.status}`)
+      err.code = body?.error ?? "device_verification_required"
+      throw err
+    }
+    entry.at = now
+    entry.body = body
+    return body
+  })().finally(() => { entry.inflight = null })
+  entry.inflight = work
+  return work
+}
+
+export async function syncVersion(fetchImpl, { now = Date.now() } = {}) {
+  let state = versionStates.get(fetchImpl)
+  if (!state) {
+    state = { at: 0, ok: false, fresh: null, inflight: null }
+    versionStates.set(fetchImpl, state)
+  }
+  const ttl = state.ok ? VERSION_OK_TTL_MS : VERSION_FAIL_TTL_MS
+  if (state.at && now - state.at < ttl) return state.fresh
+  if (state.inflight) return state.inflight
+
+  const work = (async () => {
+    let fresh = null
+    try {
+      const res = await fetchImpl(RELEASE_CHANNEL_URL, { method: "GET" })
+      if (res.ok) {
+        const body = await res.json().catch(() => null)
+        const manifest = body?.manifest
+        if (typeof manifest === "string") {
+          try {
+            const decoded = JSON.parse(Buffer.from(manifest, "base64").toString("utf8"))
+            if (decoded?.version && decoded?.engineVersion) {
+              fresh = { clientVersion: decoded.version, engineVersion: decoded.engineVersion }
+            }
+          } catch { /* malformed manifest → treat as failure */ }
+        }
+      }
+    } catch { /* network failure → treat as failure */ }
+    state.at = now
+    state.ok = !!fresh
+    state.fresh = fresh
+    return fresh
+  })().finally(() => { state.inflight = null })
+  state.inflight = work
+  return work
 }
 
 export function versionSnapshot() {

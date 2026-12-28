@@ -36,13 +36,27 @@ magpie quota freecode
 - **客户端身份**：`user-agent: opencode/latest/<engine>/cli`、`x-freecode-version`、`x-freecode-surface: desktop`、设备指纹与安装号；版本号来自 release channel，升级只改这里。
 - **宿主头策略**：`splitHeaders()` 把 `user-agent`、`x-freecode-*`、`x-stainless-*`、`x-api-key`、`authorization` 等归适配层独占，宿主/调用方覆盖不了（这正是 `403 desktop_client_required` 的成因）；`anthropic-version`、`x-magpie-session` 等协议头照常透传。
 - **请求体整形**：`max_tokens` 钳到 32768、`thinking.budget_tokens` 不得超上限、去掉 `mcp_servers` / `service_tier` 这类宿主私有字段；合规请求逐字节原样转发。
-- **可诊断**：`compatReport()` 输出当前适配层规则，`scripts/check.mjs` 每次发布前断言这几条契约。
+- **可诊断**：`compatReport()` 输出当前适配层规则与观测到的 `x-freecode-*` / `cf-*` 响应头名，`scripts/check.mjs` 每次发布前断言这几条契约。
+
+## 抗抖动与可观测
+
+| 项 | 说明 |
+|---|---|
+| 版本自愈缓存 | `syncVersion` 并发单飞；成功缓存 6h、失败 30s，同 fetch 域内不重复拉 release channel |
+| 设备登记缓存 | `registerDevice` 并发单飞；成功缓存 10 分钟，多账号各自独立 |
+| 令牌续期单飞 | 同一 refresh token 并发续期合并成一次，避免一次性 refresh token 被重复消耗 |
+| 并发闸门 | 按账号限 4 路在途（`maxConcurrency` 可覆盖），超限本地直接 `429 provider_concurrency_limit` + `Retry-After`，不撞上游 |
+| 流内错误旁听 | SSE 里 `rate_limit_error` / 预算类 error 事件就地记冷却（字节原样透传，不改写） |
+| 诊断日志 | `MAGPIE_FREECODE_DEBUG=1` 时每个推理请求一行 JSON 到 stderr：`model/status/code/retried/ms/dropped/observedHeaders`，不落 prompt 与凭据；默认完全静默 |
+| 目录兜底标记 | 上游目录拉不到时静态模型带 `unverified: true`，与在线目录区分 |
+| 额度预警 | 每日共享额度 ≥90% 时 `usage()` 结果附带 `warning` 文案 |
 
 ## 错误语义
 
 - `401` + `X-Magpie-Sign-In: expired`：仅终局鉴权失败（凭据失效、设备被撤销）才标账号掉登录。
 - `403` + `kept`：设备校验、地区限制、内容策略、客户端版本问题，不误伤账号。
 - `429` + `Retry-After` + `kept`：每日额度耗尽、单设备限流、并发占满、工作区忙，按上游重置时间退避。
+- `429 provider_concurrency_limit` + `Retry-After: 1`：本地并发闸门拦截（单账号在途已满），请求未出网。
 - `502` + `kept`：上游连接失败或超时（POST 生成请求绝不自动重放）。
 
 ## 开发
@@ -61,6 +75,9 @@ npm run check     # manifest / 编码 / 契约自检
 
 
 ## 故障排查
+
+- 看不到原因时先开诊断：`MAGPIE_FREECODE_DEBUG=1`（Windows：`$env:MAGPIE_FREECODE_DEBUG=1`）后重试，stderr 的 `[magpie-freecode] inference` 行给出状态码、业务码、是否自愈重试、耗时与丢弃的宿主头数量。
+- 出现 `403 desktop_client_required`：插件会自动做一次版本同步并重试；若仍 403，看诊断行里 `retried` 是否为 1 以及响应头观测里上游是否新增了校验字段。
 
 - `403 device_verification_required`：`x-freecode-machine-identity` 必须是桌面端同款 `base64url({v,f,q,c})`，其中 `c` 是**具名组件对象**（`os_machine` / `hardware_uuid` / `hardware_serial` / `hostname` / `system_shape` / `mac[]`），`q` 必须为 `strong`。0.1.4 已修正：早前的数组形态会被 `get-session` 放过、但 inference 一律 403。
 - 图标：官网 `https://freecode.sh/brand/chromatic/mark.svg`；`package.json` 是唯一真源，`constants.mjs` 的 `ICON` 从清单派生。

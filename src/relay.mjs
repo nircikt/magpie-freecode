@@ -5,7 +5,9 @@ import { signedFetch, tokenOf } from "./client.mjs"
 import { toMagpieError, readErrorBody, jsonError } from "./errors.mjs"
 import { registerDevice, syncVersion } from "./oauth.mjs"
 import { activeCooldown, noteCooldown, cooldownForError } from "./cooldown.mjs"
-import { shapeRequestBody } from "./opencode2.mjs"
+import { shapeRequestBody, observeResponseHeaders, observedResponseHeaders } from "./opencode2.mjs"
+import { createConcurrencyGate } from "./limits.mjs"
+import { debugLog } from "./debug.mjs"
 
 const TTFB_MS = 60_000
 const IDLE_MS = 120_000
@@ -94,8 +96,52 @@ function passthroughHeaders(res) {
   return h
 }
 
-function withIdleWatchdog(res, controller) {
-  if (!res.body) return res
+// 旁听 SSE：遇到流内 error 事件（如 rate_limit_error）就地记冷却，字节原样透传不改写。
+function createSseErrorInspector(onErrorEvent) {
+  const decoder = new TextDecoder()
+  let buf = ""
+  let stopped = false
+  const inspect = (block) => {
+    let event = ""
+    let data = ""
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("event:")) event = line.slice(6).trim()
+      else if (line.startsWith("data:")) data += line.slice(5).trimStart()
+    }
+    if (!data || data === "[DONE]") return
+    const looks = event === "error" ||
+      /"(type|error)"\s*:\s*"(error|overloaded_error|api_error|rate_limit_error)"/.test(data)
+    if (!looks) return
+    let payload
+    try { payload = JSON.parse(data) } catch { return }
+    if (!payload || typeof payload !== "object") return
+    const innerType = String(payload?.error?.type ?? "")
+    if (event !== "error" && payload.type !== "error" &&
+      !["overloaded_error", "api_error", "rate_limit_error"].includes(innerType)) return
+    try { onErrorEvent(payload) } catch { /* observer must never break stream */ }
+    stopped = true
+  }
+  return {
+    feed(chunk) {
+      if (stopped) return
+      try { buf += decoder.decode(chunk, { stream: true }) } catch { return }
+      let idx
+      while ((idx = buf.indexOf("\n\n")) !== -1) {
+        const block = buf.slice(0, idx)
+        buf = buf.slice(idx + 2)
+        inspect(block)
+        if (stopped) return
+      }
+      if (buf.length > 131072) buf = buf.slice(-16384)
+    },
+  }
+}
+
+function withIdleWatchdog(res, controller, hooks = {}) {
+  const finish = typeof hooks.release === "function" ? hooks.release : () => {}
+  let released = false
+  const releaseOnce = () => { if (released) return; released = true; finish() }
+  if (!res.body) { releaseOnce(); return res }
   let timer
   const arm = () => {
     clearTimeout(timer)
@@ -108,16 +154,19 @@ function withIdleWatchdog(res, controller) {
     async pull(ctrl) {
       try {
         const { done, value } = await reader.read()
-        if (done) { clearTimeout(timer); ctrl.close(); return }
+        if (done) { clearTimeout(timer); ctrl.close(); releaseOnce(); return }
         arm()
+        try { hooks.onChunk?.(value) } catch { /* observer is best-effort */ }
         ctrl.enqueue(value)
       } catch (err) {
         clearTimeout(timer)
+        releaseOnce()
         ctrl.error(err)
       }
     },
     cancel(reason) {
       clearTimeout(timer)
+      releaseOnce()
       reader.cancel(reason).catch(() => {})
     },
   })
@@ -127,7 +176,12 @@ function withIdleWatchdog(res, controller) {
 export function createRelay({ fetchImpl, getAuth, versionState, options = {} }) {
   const cacheControl = options.cacheControl === true
   const cooldownsOn = options.cooldown === true
+  const gateLimit = Math.max(1, Math.floor(Number(options.maxConcurrency) || MAX_CONCURRENCY))
+  const gate = options.concurrency === true ? createConcurrencyGate({ perAccount: gateLimit }) : null
+
   return async function relayFetch(input, init = {}) {
+    const started = Date.now()
+    const note = (fields) => debugLog("inference", { ms: Date.now() - started, ...fields })
     const req = input instanceof Request && init && (init.body !== undefined || init.signal || init.headers)
       ? new Request(input, init)
       : (input instanceof Request ? input : new Request(input, init))
@@ -139,14 +193,20 @@ export function createRelay({ fetchImpl, getAuth, versionState, options = {} }) 
     for (const [k, v] of req.headers.entries()) {
       if (k.toLowerCase() !== "authorization") headers[k] = v
     }
+    let droppedHeaders = []
+    const onUpstreamHeaders = (info) => { if (Array.isArray(info?.dropped)) droppedHeaders = info.dropped }
     const controller = new AbortController()
     const merged = req.signal ? AbortSignal.any([req.signal, controller.signal]) : controller.signal
     const ttfb = setTimeout(() => controller.abort(new Error("freecode ttfb timeout")), TTFB_MS)
     ttfb.unref?.()
+    let model = ""
+    let release = null
+    const finishRelease = () => { const r = release; release = null; if (r) r() }
 
     try {
       const auth = await getAuth()
       if (!tokenOf(auth)) {
+        note({ model: "", status: 401, code: "sign_in_required" })
         return jsonError({
           status: 401, code: "sign_in_required",
           message: "请先登录 FreeCode",
@@ -157,11 +217,12 @@ export function createRelay({ fetchImpl, getAuth, versionState, options = {} }) 
       if (!body) body = undefined
       else body = normalizeBody(body, cacheControl)
 
-      let model = ""
       try { model = String(JSON.parse(body)?.model ?? "") } catch { /* body may not be JSON */ }
+      const uid = auth?.uid ?? auth?.accountId
       if (cooldownsOn) {
-        const wait = activeCooldown(auth?.uid ?? auth?.accountId, model)
+        const wait = activeCooldown(uid, model)
         if (wait > 0) {
+          note({ model, status: 429, code: "model_cooldown", waitMs: wait })
           return jsonError({
             status: 429, code: "model_cooldown",
             message: `FreeCode 模型 ${model || "当前模型"} 冷却中，请 ${Math.ceil(wait / 1000)} 秒后再试`,
@@ -169,14 +230,45 @@ export function createRelay({ fetchImpl, getAuth, versionState, options = {} }) 
           })
         }
       }
+      if (gate) {
+        release = gate.tryAcquire(uid)
+        if (!release) {
+          note({ model, status: 429, code: "provider_concurrency_limit", active: gate.stats().total, limit: gate.limit })
+          return jsonError({
+            status: 429, code: "provider_concurrency_limit",
+            message: `FreeCode 当前账号并发已满（${gate.limit} 路），请稍后再试`,
+            headers: { "x-magpie-sign-in": "kept", "retry-after": "1" },
+          })
+        }
+      }
+
+      const inspectSse = createSseErrorInspector((payload) => {
+        if (!cooldownsOn) return
+        const err = payload?.error && typeof payload.error === "object" ? payload.error : payload
+        const type = String(err?.type ?? payload?.type ?? "")
+        const code = String(err?.code ?? (type === "rate_limit_error" ? "model_rate_limited" : type) ?? "")
+        const retryRaw = err?.retryAfterSeconds ?? err?.retry_after ?? err?.retryAfterMs
+        let retryMs = 0
+        if (typeof retryRaw === "number") retryMs = retryRaw > 1e11 ? Math.max(0, retryRaw - Date.now()) : retryRaw * 1000
+        else if (typeof retryRaw === "string") {
+          const asNum = Number(retryRaw)
+          retryMs = retryRaw.trim() !== "" && Number.isFinite(asNum) ? asNum * 1000 : Math.max(0, Date.parse(retryRaw) - Date.now())
+        }
+        const policy = cooldownForError(code, Number.isFinite(retryMs) ? retryMs : 0)
+        if (policy) {
+          noteCooldown(uid, policy.modelScoped ? model : "*", policy.ms)
+          note({ model, code: code || "stream_error", cooldownMs: policy.ms, stream: true })
+        }
+      })
 
       let attempt = 0
       let res
       let pre = null
       while (attempt < 2) {
         res = await signedFetch(fetchImpl, {
-          auth, url, method: "POST", body, headers, versionState, signal: merged,
+          auth, url, method: "POST", body, headers, versionState, signal: merged, onHeaders: onUpstreamHeaders,
         })
+        observeResponseHeaders(res.headers)
         if (res.status === 409 || res.status === 403) pre = await readErrorBody(res)
         const raw = pre ? String(pre.code ?? pre.error ?? "") : ""
         const upgrade = (res.status === 409 && raw.includes("client_update_required")) ||
@@ -206,48 +298,74 @@ export function createRelay({ fetchImpl, getAuth, versionState, options = {} }) 
         if (cooldownsOn) {
           const retrySec = Number(mapped.headers?.["retry-after"]) || 0
           const policy = cooldownForError(mapped.code, retrySec * 1000)
-          if (policy) noteCooldown(auth?.uid ?? auth?.accountId, policy.modelScoped ? model : "*", policy.ms)
+          if (policy) noteCooldown(uid, policy.modelScoped ? model : "*", policy.ms)
         }
+        finishRelease()
+        note({
+          model, status: mapped.status, code: mapped.code, retried: attempt,
+          dropped: droppedHeaders.length,
+          body: String(mapped.message ?? "").slice(0, 120),
+        })
         return jsonError(mapped)
       }
       const ct = String(res.headers.get("content-type") ?? "")
-      if (ct.includes("text/event-stream")) return withIdleWatchdog(res, controller)
-      if (ct.includes("application/json")) {
-        const bodyTimer = setTimeout(() => controller.abort(new Error("freecode body timeout")), BODY_MS)
-        bodyTimer.unref?.()
-        let text
-        try { text = await res.text() } finally { clearTimeout(bodyTimer) }
-        try {
-          const parsed = JSON.parse(text)
-          const errType = parsed?.error?.type ?? parsed?.type
-          const isEnvelope = errType === "error" || parsed?.code || parsed?.success === false ||
-            ["overloaded_error", "api_error", "rate_limit_error"].includes(errType)
-          if (isEnvelope) {
-            const mapped = errType === "overloaded_error" || errType === "api_error"
-              ? { status: 502, code: errType, message: String(parsed?.error?.message ?? parsed?.message ?? errType), headers: { "x-magpie-sign-in": "kept" } }
-              : toMagpieError(errType === "rate_limit_error" ? 429 : 400, parsed.error ?? parsed, res, { inference: true })
-            return jsonError(mapped)
-          }
-        } catch { /* pass through raw body */ }
-        let outText = text
-        try {
-          const parsed = JSON.parse(text)
-          if (parsed?.usage) {
-            parsed.usage = normalizeUsage(parsed.usage)
-            outText = JSON.stringify(parsed)
-          }
-        } catch { /* pass through raw body */ }
-        return new Response(outText, { status: res.status, headers: passthroughHeaders(res) })
+      if (ct.includes("text/event-stream")) {
+        note({
+          model, status: res.status, code: "ok", stream: true, retried: attempt,
+          dropped: droppedHeaders.length, observedHeaders: observedResponseHeaders(),
+        })
+        return withIdleWatchdog(res, controller, {
+          release: finishRelease,
+          onChunk: (chunk) => inspectSse.feed(chunk),
+        })
       }
-      return withIdleWatchdog(res, controller)
+      if (ct.includes("application/json")) {
+        try {
+          const bodyTimer = setTimeout(() => controller.abort(new Error("freecode body timeout")), BODY_MS)
+          bodyTimer.unref?.()
+          let text
+          try { text = await res.text() } finally { clearTimeout(bodyTimer) }
+          try {
+            const parsed = JSON.parse(text)
+            const errType = parsed?.error?.type ?? parsed?.type
+            const isEnvelope = errType === "error" || parsed?.code || parsed?.success === false ||
+              ["overloaded_error", "api_error", "rate_limit_error"].includes(errType)
+            if (isEnvelope) {
+              const mapped = errType === "overloaded_error" || errType === "api_error"
+                ? { status: 502, code: errType, message: String(parsed?.error?.message ?? parsed?.message ?? errType), headers: { "x-magpie-sign-in": "kept" } }
+                : toMagpieError(errType === "rate_limit_error" ? 429 : 400, parsed.error ?? parsed, res, { inference: true })
+              note({ model, status: mapped.status, code: mapped.code, retried: attempt, envelope: true })
+              return jsonError(mapped)
+            }
+          } catch { /* pass through raw body */ }
+          let outText = text
+          try {
+            const parsed = JSON.parse(text)
+            if (parsed?.usage) {
+              parsed.usage = normalizeUsage(parsed.usage)
+              outText = JSON.stringify(parsed)
+            }
+          } catch { /* pass through raw body */ }
+          note({ model, status: res.status, code: "ok", retried: attempt, dropped: droppedHeaders.length })
+          return new Response(outText, { status: res.status, headers: passthroughHeaders(res) })
+        } finally {
+          finishRelease()
+        }
+      }
+      note({ model, status: res.status, code: "ok", stream: true, retried: attempt })
+      return withIdleWatchdog(res, controller, { release: finishRelease })
     } catch (err) {
       clearTimeout(ttfb)
+      finishRelease()
       if (req.signal?.aborted || err?.name === "AbortError" && req.signal?.aborted) {
+        note({ model, status: 499, code: "client_closed" })
         return new Response(null, { status: 499, statusText: "Client Closed Request" })
       }
       if (err?.signIn === "expired") {
+        note({ model, status: 401, code: "sign_in_required" })
         return jsonError({ status: 401, code: "sign_in_required", message: String(err.message), headers: { "x-magpie-sign-in": "expired" } })
       }
+      note({ model, status: 502, code: "upstream_error", body: String(err?.message ?? err).slice(0, 120) })
       return jsonError({
         status: 502, code: "upstream_error",
         message: `FreeCode 上游请求失败：${String(err?.message ?? err).slice(0, 240)}`,

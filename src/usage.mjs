@@ -15,6 +15,13 @@ export function pctOf(ratio) {
   return Math.max(0, Math.min(100, Math.round(n * 100)))
 }
 
+// 每日共享额度接近上限时给一句人话预警，让用户先看到再撞 429。
+export function quotaWarning(windows) {
+  const day = (windows || []).find((w) => w?.name === "每日共享额度" && Number.isFinite(w.used))
+  if (!day || day.used < 90) return ""
+  return `每日共享额度已用 ${day.used}%，接近上限${day.resetsAt ? `（${day.resetsAt} 重置）` : ""}`
+}
+
 export function windowsOf(body, extra = {}) {
   const u = body?.usage ?? body
   const today = u?.today ?? {}
@@ -123,7 +130,12 @@ export function createUsageReader({ fetchImpl, versionState }) {
             if (slotRes.ok) slots = await slotRes.json()
           } catch { /* slots are optional */ }
           const windows = windowsOf(body, { slots })
-          value = { windows, ...(body?.profile?.email ? { user: body.profile.email } : {}) }
+          const warning = quotaWarning(windows)
+          value = {
+            windows,
+            ...(warning ? { warning } : {}),
+            ...(body?.profile?.email ? { user: body.profile.email } : {}),
+          }
           cache.set(key, { at: Date.now(), ok: true, value })
           return value
         } catch (err) {

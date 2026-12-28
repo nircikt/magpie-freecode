@@ -6,8 +6,14 @@ import {
   modelsForProvider, modelEntry,
 } from "./constants.mjs"
 import { signedFetch, tokenOf } from "./client.mjs"
+import { debugLog } from "./debug.mjs"
 
 const keyOf = (token) => createHash("sha256").update(String(token)).digest("hex").slice(0, 16)
+
+// 静态兜底模型未必在当前账号/地区真的可用，标 unverified 让宿主与用户都能分辨。
+export function markUnverified(models) {
+  return Object.fromEntries(Object.entries(models).map(([id, m]) => [id, { ...m, unverified: true }]))
+}
 
 export function parseModelIds(body) {
   const raw = Array.isArray(body) ? body :
@@ -59,11 +65,12 @@ export function createCatalog({ fetchImpl, versionState }) {
           })
           const models = Object.fromEntries(entries.map((m) => [m.id, m]))
           // A non-empty live list is authoritative: region-gated models must not be re-added.
-          const result = Object.keys(models).length ? models : modelsForProvider()
+          const result = Object.keys(models).length ? models : markUnverified(modelsForProvider())
           cache.set(key, { at: Date.now(), ok: true, models: result, notice })
           return result
-        } catch {
-          const fallback = modelsForProvider()
+        } catch (err) {
+          const fallback = markUnverified(modelsForProvider())
+          debugLog("catalog.fallback", { reason: String(err?.message ?? err).slice(0, 120) })
           cache.set(key, { at: Date.now(), ok: false, models: fallback })
           return fallback
         } finally {

@@ -212,6 +212,67 @@ try {
   check(!("mcp_servers" in shapedObj) && !("service_tier" in shapedObj), "适配层去掉宿主私有字段")
   check(read("src/identity.mjs").includes("from \"./opencode2.mjs\""), "identity 身份头由适配层统一产出")
   check(read("src/client.mjs").includes("splitHeaders"), "client 头部策略由适配层统一裁定")
+
+  // 3.8 硬化：自愈单飞 / 并发闸门 / 诊断 / 响应头观测 / 兜底标记 / 额度预警
+  const oauthMod = await import(pathToFileURL(join(root, "src/oauth.mjs")).href)
+  oauthMod._resetSelfHealCaches()
+  const t0 = 1_800_000_000_000
+  let verCalls = 0
+  const verFetch = async () => {
+    verCalls += 1
+    return jsonStub({ manifest: Buffer.from(JSON.stringify({ version: "0.2.1", engineVersion: "2.6.0" })).toString("base64") })
+  }
+  const [v1, v2] = await Promise.all([
+    oauthMod.syncVersion(verFetch, { now: t0 }),
+    oauthMod.syncVersion(verFetch, { now: t0 }),
+  ])
+  check(verCalls === 1 && v1?.engineVersion === "2.6.0" && v2?.engineVersion === "2.6.0",
+    `syncVersion 并发单飞（实际调用 ${verCalls} 次）`)
+  await oauthMod.syncVersion(verFetch, { now: t0 + 1000 })
+  check(verCalls === 1, "syncVersion 成功结果 6h 内走缓存")
+
+  oauthMod._resetSelfHealCaches()
+  let devCalls = 0
+  const devFetch = async () => { devCalls += 1; return jsonStub({}) }
+  const devAuth = { access: "tok-dev", dpopJwk: jwk, uid: "u-dev", machineSeed: "seed-seed-seed-seed-1" }
+  const dv = { clientVersion: "c", engineVersion: "2.5.1" }
+  await Promise.all([
+    oauthMod.registerDevice(devFetch, { auth: devAuth, versionState: dv }, { now: t0 }),
+    oauthMod.registerDevice(devFetch, { auth: devAuth, versionState: dv }, { now: t0 }),
+  ])
+  check(devCalls === 1, "registerDevice 并发单飞")
+  await oauthMod.registerDevice(devFetch, { auth: devAuth, versionState: dv }, { now: t0 + 1000 })
+  check(devCalls === 1, "registerDevice 成功缓存 10 分钟")
+
+  const { debugEnabled, debugLog } = await import(pathToFileURL(join(root, "src/debug.mjs")).href)
+  const dbgLines = []
+  const dbgOff = debugLog("x", {}, { env: {}, sink: (line) => dbgLines.push(line) })
+  const dbgOn = debugLog("x", { status: 200 }, { env: { MAGPIE_FREECODE_DEBUG: "1" }, sink: (line) => dbgLines.push(line) })
+  check(!dbgOff && dbgOn && dbgLines.length === 1 && dbgLines[0].includes("[magpie-freecode]"),
+    "诊断日志默认静默、开关后单行输出")
+  check(debugEnabled({}) === false && debugEnabled({ MAGPIE_FREECODE_DEBUG: "1" }) === true, "诊断开关解析")
+
+  const { createConcurrencyGate } = await import(pathToFileURL(join(root, "src/limits.mjs")).href)
+  const gate = createConcurrencyGate({ perAccount: 1, maxAccounts: 2 })
+  const slotA = gate.tryAcquire("a")
+  const blocked = gate.tryAcquire("a")
+  const slotB = gate.tryAcquire("b")
+  check(!!slotA && blocked === null && !!slotB, "并发闸门单账号满额拒绝、多账号独立")
+  slotA(); slotB(); slotA()
+  check(gate.stats().total === 0, "并发闸门 release 幂等")
+
+  oc._resetObservedResponseHeaders()
+  oc.observeResponseHeaders({ "x-freecode-probe": "1", "content-type": "application/json", "cf-mitigated": "x" })
+  check(oc.compatReport().observedResponseHeaders.includes("x-freecode-probe"), "响应头观测进入 compatReport")
+
+  const { quotaWarning, windowsOf } = await import(pathToFileURL(join(root, "src/usage.mjs")).href)
+  check(quotaWarning(windowsOf({ usage: { today: { usedRatio: 0.95 } } })).includes("95%"), "额度 ≥90% 产出 warning")
+  check(quotaWarning(windowsOf({ usage: { today: { usedRatio: 0.5 } } })) === "", "额度 <90% 不产出 warning")
+
+  const { markUnverified } = await import(pathToFileURL(join(root, "src/catalog.mjs")).href)
+  check(markUnverified({ m: { id: "m" } }).m.unverified === true, "静态兜底模型标 unverified")
+  check(read("src/relay.mjs").includes("createSseErrorInspector") && read("src/relay.mjs").includes("provider_concurrency_limit"),
+    "中继接入 SSE 旁听与并发闸门")
 } catch (error) {
   problems.push(`入口契约/运行时自检抛错：${error?.stack ?? error}`)
 }

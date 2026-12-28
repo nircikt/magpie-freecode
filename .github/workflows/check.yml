@@ -15,3 +15,8 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: node --test tests/*.test.mjs
       - run: node scripts/check.mjs
+      - run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP"/magpie-freecode-*.tgz -C "$RUNNER_TEMP/unpacked"
+          node "$RUNNER_TEMP/unpacked/package/scripts/check.mjs"

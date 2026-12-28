@@ -15,6 +15,31 @@ export const ADAPTER_VERSION = "1"
 export const MAX_OUTPUT_TOKENS = 32_768
 export const USER_AGENT_PATTERN = "opencode/latest/<engine>/cli"
 
+// 观测到的上游响应头（只记名字，不记值）：上游新增 x-freecode-* / cf-* gating 时能早发现。
+let observed = new Set()
+
+export function observeResponseHeaders(headers) {
+  if (!headers) return
+  let names = []
+  try {
+    if (typeof headers.keys === "function") names = [...headers.keys()]
+    else if (Array.isArray(headers)) names = headers.map((pair) => pair?.[0])
+    else names = Object.keys(headers)
+  } catch { return }
+  for (const name of names) {
+    const key = String(name || "").toLowerCase()
+    if (key.startsWith("x-freecode-") || key.startsWith("cf-")) observed.add(key)
+  }
+}
+
+export function observedResponseHeaders() {
+  return [...observed].sort()
+}
+
+export function _resetObservedResponseHeaders() {
+  observed = new Set()
+}
+
 // 归适配层所有：出现即丢弃，绝不透传（上游据此识别非桌面客户端）。
 const RESERVED_HEADERS = [
   "user-agent",
@@ -128,5 +153,6 @@ export function compatReport() {
     maxOutputTokens: MAX_OUTPUT_TOKENS,
     reservedHeaders: [...RESERVED_HEADERS],
     hostOnlyFields: [...HOST_ONLY_FIELDS],
+    observedResponseHeaders: observedResponseHeaders(),
   }
 }
