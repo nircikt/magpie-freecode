@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- 修复宿主/客户端透传的 `user-agent`、`x-stainless-*`、`x-api-key` 覆盖桌面设备身份导致上游 `403 desktop_client_required`（表现为界面「403 · 失败 · 4分钟后恢复」）。身份头现在最后写入，协议头（`anthropic-version` 等）照常透传；会话 id 仍取自宿主 session。
+
 ## 0.1.5
 
 - 登录默认带邀请码：设备码授权链接（`/activate?user_code=…`）与浏览器 PKCE 授权链接都会自动附加 `ref=`，新用户经插件注册计入邀请 `grNXPa4o9O7w`。

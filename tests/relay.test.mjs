@@ -30,6 +30,29 @@ const mkState = () => ({ clientVersion: "0.1.0-rc.1", engineVersion: "2.5.1", la
 const mkRelay = ({ fetchImpl, getAuth = async () => ({ key: "tok-1", dpopJwk: jwk, uid: "u-1" }), versionState = mkState() }) =>
   createRelay({ fetchImpl, getAuth, versionState })
 
+test("客户端的 UA / SDK 指纹头不覆盖桌面设备身份，协议头照常透传", async () => {
+  let seen = null
+  const relay = mkRelay({ fetchImpl: async (_u, init) => { seen = init.headers; return jsonRes({ ok: true }) } })
+  await relay(INFERENCE_URL, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "user-agent": "Anthropic/JS 0.70.0",
+      "x-stainless-runtime": "node",
+      "x-api-key": "magpie-local",
+      "anthropic-version": "2023-06-01",
+      "x-magpie-session": "conv-9",
+    },
+    body: JSON.stringify({ model: "free", messages: [] }),
+  })
+  assert.equal(seen["user-agent"], "opencode/latest/2.5.1/cli", "客户端 UA 不能覆盖桌面 UA")
+  assert.equal(seen["x-stainless-runtime"], undefined, "SDK 指纹头不外泄")
+  assert.equal(seen["x-api-key"], undefined, "网关本地 key 不透传上游")
+  assert.equal(seen["anthropic-version"], "2023-06-01", "协议头照常透传")
+  assert.equal(seen["x-freecode-conversation"], "conv-9", "会话 id 取自宿主 session")
+  assert.ok(seen["x-freecode-device-label"], "桌面身份头仍在")
+})
+
 // ---------- 请求签名 ----------
 
 test("signedFetch 头：宿主占位 authorization 被替换为 DPoP，且带 ath 与设备头", async () => {
