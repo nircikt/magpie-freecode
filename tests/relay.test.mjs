@@ -329,6 +329,18 @@ test("403 desktop_client_required 同样触发一次版本自愈", async () => {
   assert.equal(inference, 2)
 })
 
+test("直连模式 desktop_client_required 且中继不可用时，提示补成可操作诊断", async () => {
+  const relay = mkRelay({
+    fetchImpl: async () => jsonRes({ code: "desktop_client_required", message: "Open the latest Freecode Desktop app and sign in to continue." }, 403),
+  })
+  const res = await relay(INFERENCE_URL, { method: "POST", body: "{}" })
+  assert.equal(res.status, 403)
+  const body = await res.json()
+  assert.equal(body.error.code, "desktop_client_required")
+  assert.match(body.error.message, /未检测到本机 FreeCode Desktop 中继/, "直连模式应给出启动桌面端的可操作提示")
+  assert.match(body.error.message, /启动 FreeCode Desktop/, "提示需告诉用户下一步做什么")
+})
+
 test("连续两次 409 只重试一次后放弃（防重试风暴）", async () => {
   let inference = 0
   const relay = mkRelay({

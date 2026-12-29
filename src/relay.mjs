@@ -321,6 +321,11 @@ export function createRelay({ fetchImpl, getAuth, versionState, options = {}, at
           if (policy) noteCooldown(uid, policy.modelScoped ? model : "*", policy.ms)
         }
         finishRelease()
+        // 直连模式（未走本机 FreeCode Desktop 中继）撞 desktop_client_required 时，
+        // attestation 也救不回来，多半是桌面端没启动。把提示补成可操作的诊断。
+        if (mapped.code === "desktop_client_required" && !send) {
+          mapped.message = `${mapped.message}（未检测到本机 FreeCode Desktop 中继，请启动 FreeCode Desktop 并登录后重试，插件会经其本地中继转发以绕过该门控）`
+        }
         note({
           model, status: mapped.status, code: mapped.code, retried: attempt,
           dropped: droppedHeaders.length,
