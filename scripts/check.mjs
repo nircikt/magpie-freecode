@@ -354,6 +354,12 @@ while (pending.length) {
     const target = rel(join(dirname(join(root, file)), m[1]))
     if (!reachable.has(target)) { reachable.add(target); pending.push(target) }
   }
+  if (file.startsWith("src/")) {
+    for (const m of src.matchAll(/"([A-Za-z0-9._-]+\.mjs)"/g)) {
+      const target = rel(join(dirname(join(root, file)), m[1]))
+      if (allFiles.some((f) => rel(f) === target) && !reachable.has(target)) { reachable.add(target); pending.push(target) }
+    }
+  }
 }
 for (const file of allFiles.map(rel).filter((f) => f.startsWith("src/") && f.endsWith(".mjs"))) {
   if (!reachable.has(file)) warn(`${file} 未被入口引用（死代码？模板残留？）`)

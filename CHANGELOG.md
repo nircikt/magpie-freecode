@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- 修复插件反复「退出登录」：续期锁改用宿主账号锁键，避免多个 magpie 进程同时续期抢锁、重复消费一次性 refresh token 导致上游拒绝并标记掉号。
+- 补齐官方桌面端 TPM 2.0 设备证明（`src/attestation.mjs` + `src/device-tpm.mjs`）：上游以 `403 desktop_client_required` 要求硬件证明时自动走 `poll → challenge → verify → result` 并重试推理；成功缓存 30 分钟，失败 60 秒，上游无 `checkId` 时退避 10 分钟，凭据保持有效不误判掉号。
+
 ## 0.1.6
 
 - 修复宿主/客户端透传的 `user-agent`、`x-stainless-*`、`x-api-key` 覆盖桌面设备身份导致上游 `403 desktop_client_required`（表现为界面「403 · 失败 · 4分钟后恢复」）。身份头现在最后写入，协议头（`anthropic-version` 等）照常透传；会话 id 仍取自宿主 session。

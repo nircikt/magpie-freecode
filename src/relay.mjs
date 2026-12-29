@@ -4,6 +4,7 @@ import { INFERENCE_URL, MAX_CONCURRENCY } from "./constants.mjs"
 import { signedFetch, tokenOf } from "./client.mjs"
 import { toMagpieError, readErrorBody, jsonError } from "./errors.mjs"
 import { registerDevice, syncVersion } from "./oauth.mjs"
+import { ensureDeviceAttestation } from "./attestation.mjs"
 import { activeCooldown, noteCooldown, cooldownForError } from "./cooldown.mjs"
 import { shapeRequestBody, observeResponseHeaders, observedResponseHeaders } from "./opencode2.mjs"
 import { createConcurrencyGate } from "./limits.mjs"
@@ -173,7 +174,7 @@ function withIdleWatchdog(res, controller, hooks = {}) {
   return new Response(stream, { status: res.status, statusText: res.statusText, headers: passthroughHeaders(res) })
 }
 
-export function createRelay({ fetchImpl, getAuth, versionState, options = {} }) {
+export function createRelay({ fetchImpl, getAuth, versionState, options = {}, attest = ensureDeviceAttestation }) {
   const cacheControl = options.cacheControl === true
   const cooldownsOn = options.cooldown === true
   const gateLimit = Math.max(1, Math.floor(Number(options.maxConcurrency) || MAX_CONCURRENCY))
@@ -264,27 +265,45 @@ export function createRelay({ fetchImpl, getAuth, versionState, options = {} }) 
       let attempt = 0
       let res
       let pre = null
-      while (attempt < 2) {
+      let versionSynced = false
+      let attested = false
+      let deviceRegistered = false
+      while (attempt < 3) {
         res = await signedFetch(fetchImpl, {
           auth, url, method: "POST", body, headers, versionState, signal: merged, onHeaders: onUpstreamHeaders,
         })
         observeResponseHeaders(res.headers)
         if (res.status === 409 || res.status === 403) pre = await readErrorBody(res)
-        const raw = pre ? String(pre.code ?? pre.error ?? "") : ""
-        const upgrade = (res.status === 409 && raw.includes("client_update_required")) ||
-          (res.status === 403 && raw.includes("desktop_client_required"))
-        if (upgrade && attempt === 0) {
+        const raw = pre ? [
+          pre.code,
+          typeof pre.error === "object" ? pre.error?.code : pre.error,
+          pre.providerCode,
+        ].filter(Boolean).join(" ") : ""
+        if ((res.status === 409 || res.status === 403) && !versionSynced &&
+          /client_update_required|app_update_required|desktop_client_required/.test(raw)) {
           const fresh = await syncVersion(fetchImpl).catch(() => null)
           if (fresh) {
             versionState.clientVersion = fresh.clientVersion
             versionState.engineVersion = fresh.engineVersion
             versionState.lastSyncAt = Date.now()
+            versionSynced = true
             attempt += 1
+            pre = null
             continue
           }
         }
-        if (attempt === 0 && res.status === 403 && raw.includes("device_verification_required")) {
-          try { await registerDevice(fetchImpl, { auth, versionState }) } catch { /* keep mapping below */ }
+        if (res.status === 403 && raw.includes("desktop_client_required") && !attested) {
+          attested = true
+          const ok = await attest(fetchImpl, { auth, versionState })
+          if (ok) {
+            attempt += 1
+            pre = null
+            continue
+          }
+        }
+        if (res.status === 403 && raw.includes("device_verification_required") && !deviceRegistered) {
+          deviceRegistered = true
+          await registerDevice(fetchImpl, { auth, versionState }).catch(() => {})
           attempt += 1
           pre = null
           continue

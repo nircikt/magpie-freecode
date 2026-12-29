@@ -25,7 +25,7 @@ magpie quota freecode
 | 设备身份 | 每账号独立盐派生的稳定六段机器指纹与安装号；登录后自动调用 `get-session` 完成设备登记 |
 | 模型目录 | `GET /api/workspace/funded-models?launches=1`，10 分钟成功缓存 / 30 秒失败缓存 / 单飞去重 / 静态兜底 |
 | 额度卡片 | `GET /api/workspace/usage?view=today`，`usedRatio` 原样换算为已用百分比，附加推广额度窗口 |
-| 版本自愈 | 遇 `409 client_update_required` / `403 desktop_client_required` 自动从官方 release channel 拉新版本号并重试一次 |
+| 版本自愈 | 遇 `409 client_update_required` / `403 desktop_client_required` 自动从官方 release channel 拉新版本号并重试；仍被拒时执行桌面端同款 TPM 2.0 设备证明（`poll → challenge → verify → result`）后重试 |
 | 并发 | `maxConcurrency: 4`（与上游单账号 4 路在途一致） |
 | 能力边界 | 输入上下文 1,048,576 / 输出 32,768 / 原生工具调用 / thinking / 图片输入 |
 
@@ -43,6 +43,7 @@ magpie quota freecode
 | 项 | 说明 |
 |---|---|
 | 版本自愈缓存 | `syncVersion` 并发单飞；成功缓存 6h、失败 30s，同 fetch 域内不重复拉 release channel |
+| 设备证明缓存 | `ensureDeviceAttestation` 并发单飞；成功缓存 30 分钟，失败 60 秒，`poll` 无 `checkId`（上游冷却）退避 10 分钟，不触发轮询风暴 |
 | 设备登记缓存 | `registerDevice` 并发单飞；成功缓存 10 分钟，多账号各自独立 |
 | 令牌续期单飞 | 同一 refresh token 并发续期合并成一次，避免一次性 refresh token 被重复消耗 |
 | 并发闸门 | 按账号限 4 路在途（`maxConcurrency` 可覆盖），超限本地直接 `429 provider_concurrency_limit` + `Retry-After`，不撞上游 |
@@ -77,7 +78,7 @@ npm run check     # manifest / 编码 / 契约自检
 ## 故障排查
 
 - 看不到原因时先开诊断：`MAGPIE_FREECODE_DEBUG=1`（Windows：`$env:MAGPIE_FREECODE_DEBUG=1`）后重试，stderr 的 `[magpie-freecode] inference` 行给出状态码、业务码、是否自愈重试、耗时与丢弃的宿主头数量。
-- 出现 `403 desktop_client_required`：插件会自动做一次版本同步并重试；若仍 403，看诊断行里 `retried` 是否为 1 以及响应头观测里上游是否新增了校验字段。
+- 出现 `403 desktop_client_required`：插件会先同步版本与桌面身份头，再自动执行 TPM 2.0 设备证明并重试；若诊断行显示 `attestation code=no_check`，说明上游暂时不给证明挑战（约 10 分钟冷却），凭据本身有效，等冷却结束后重试即可，插件不会因此标记账号掉登录。
 
 - `403 device_verification_required`：`x-freecode-machine-identity` 必须是桌面端同款 `base64url({v,f,q,c})`，其中 `c` 是**具名组件对象**（`os_machine` / `hardware_uuid` / `hardware_serial` / `hostname` / `system_shape` / `mac[]`），`q` 必须为 `strong`。0.1.4 已修正：早前的数组形态会被 `get-session` 放过、但 inference 一律 403。
 - 图标：官网 `https://freecode.sh/brand/chromatic/mark.svg`；`package.json` 是唯一真源，`constants.mjs` 的 `ICON` 从清单派生。
