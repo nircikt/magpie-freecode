@@ -12,9 +12,7 @@ import { homedir } from "node:os"
 const MAX = 512
 const map = new Map()
 const PERSIST_PATH = join(homedir(), ".config", "magpie", "plugins", "freecode-cooldown.json")
-const PERSIST_DEBOUNCE_MS = 400
 const LOADED = { ok: false }
-let persistTimer = null
 
 function persistNow() {
   try {
@@ -41,15 +39,6 @@ function persistNow() {
   } catch {
     return false
   }
-}
-
-function schedulePersist() {
-  if (persistTimer) return
-  persistTimer = setTimeout(() => {
-    persistTimer = null
-    persistNow()
-  }, PERSIST_DEBOUNCE_MS)
-  persistTimer.unref?.()
 }
 
 function loadFromDisk(now = Date.now()) {
@@ -96,7 +85,9 @@ export function noteCooldown(uid, model, ms, now = Date.now()) {
     for (const [k, until] of map) if (until <= now) map.delete(k)
     while (map.size > MAX) map.delete(map.keys().next().value)
   }
-  schedulePersist()
+  // 同步落盘：provider test 等是短生命周期进程，防抖定时器来不及触发就退出，
+  // 会导致冷却没写进文件。冷却只在 429/错误时记录，频率低，同步写开销可忽略。
+  persistNow()
 }
 
 export function cooldownForError(code, retryMs) {
@@ -110,10 +101,6 @@ export function cooldownForError(code, retryMs) {
 }
 
 export function _resetCooldowns() {
-  if (persistTimer) {
-    clearTimeout(persistTimer)
-    persistTimer = null
-  }
   map.clear()
   LOADED.ok = false
   // 清掉落盘文件，保证测试隔离（否则下个进程会读到上一轮的冷却）。
