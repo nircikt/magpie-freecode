@@ -1,6 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { join } from "node:path"
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import {
   desktopRelayConfig, desktopRelayConversation, desktopRelayAlive, desktopRelayMatchesAuth, createDesktopRelaySender,
 } from "../src/desktop-relay.mjs"
@@ -54,12 +56,25 @@ test("desktopRelayAlive 只接受 200，异常视为离线", async () => {
   assert.equal(await desktopRelayAlive(null, async () => new Response(null, { status: 200 })), false)
 })
 
-test("desktopRelayMatchesAuth 按 DPoP 公钥绑定桌面会话，缺公钥直接拒绝", async () => {
+test("desktopRelayMatchesAuth 按桌面 engine-owner 账号 UID 或 DPoP 公钥绑定，缺公钥直接拒绝", async () => {
   assert.equal(await desktopRelayMatchesAuth(null), false)
   assert.equal(await desktopRelayMatchesAuth({ key: "tok" }), false)
   assert.equal(await desktopRelayMatchesAuth({ desktop: true }), true)
   const jwk = generateDpopJwk()
   assert.equal(await desktopRelayMatchesAuth({ dpopJwk: jwk }), false)
+  const tempHome = mkdtempSync(join(tmpdir(), "fc-relay-bind-"))
+  const prev = process.env.FREECODE_HOME
+  try {
+    process.env.FREECODE_HOME = tempHome
+    mkdirSync(join(tempHome, "config", "opencode"), { recursive: true })
+    writeFileSync(join(tempHome, "engine-owner.json"), JSON.stringify({ subject: "acct-42" }))
+    assert.equal(await desktopRelayMatchesAuth({ uid: "acct-42" }), true)
+    assert.equal(await desktopRelayMatchesAuth({ uid: "acct-other" }), false)
+  } finally {
+    if (prev === undefined) delete process.env.FREECODE_HOME
+    else process.env.FREECODE_HOME = prev
+    rmSync(tempHome, { recursive: true, force: true })
+  }
 })
 
 test("createDesktopRelaySender 清除 DPoP/上游头并改用本地中继身份头", async () => {
