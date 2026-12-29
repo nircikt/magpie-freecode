@@ -49,7 +49,7 @@ export const CATALOG_FAIL_TTL_MS = 30_000
 export const USAGE_TTL_MS = 60_000
 export const USAGE_FAIL_TTL_MS = 5_000
 export const USAGE_TIMEOUT_MS = 10_000
-export const MAX_CONCURRENCY = 4
+export const MAX_CONCURRENCY = 2
 
 export const MODALITIES = ["text", "image", "audio", "video", "pdf"]
 export const TEXT_ONLY = { text: true, image: false, audio: false, video: false, pdf: false }

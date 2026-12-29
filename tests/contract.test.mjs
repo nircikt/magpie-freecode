@@ -49,7 +49,7 @@ test("auth 元信息：provider / refreshLead / maxConcurrency / icon / 登录�
   assert.equal(hooks.auth.refreshLead, REFRESH_LEAD_MS)
   assert.equal(hooks.auth.refreshLead, 1_200_000, "20 分钟提前续期")
   assert.equal(hooks.auth.maxConcurrency, MAX_CONCURRENCY)
-  assert.equal(hooks.auth.maxConcurrency, 4)
+  assert.equal(hooks.auth.maxConcurrency, 2)
   assert.equal(hooks.auth.maxConcurrency, pkg.magpie.maxConcurrency)
   assert.equal(hooks.auth.icon, ICON)
   assert.equal(hooks.auth.icon, pkg.magpie.icon, "包图标与常量 ICON 必须同一份")

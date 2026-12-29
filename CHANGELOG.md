@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7
+
+- 修复 429 限流：从上游纯文本提示 `Try again in N seconds` 解析 `retry-after`，对账号级 `http_429` 应用整账号冷却（按上游要求等待，避免切模型继续撞限流），并将并发上限从 4 调到 2 以匹配 FreeCode 的 2 个并发槽位。
+
 ## 0.2.6
 
 - 账号绑定测试改为确定性覆盖 `engine-owner.json` 路径（临时目录），并保留 DPoP 公钥回退路径用例。

@@ -1,6 +1,6 @@
 {
   "name": "magpie-freecode",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "Clean-room magpie provider plugin for freecode.sh over DPoP-bound Anthropic Messages inference",
   "type": "module",
   "main": "./index.mjs",
@@ -47,7 +47,7 @@
         "website": "https://freecode.sh"
       }
     },
-    "maxConcurrency": 4,
+    "maxConcurrency": 2,
     "options": {
       "cacheControl": true,
       "clientVersion": "",

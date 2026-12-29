@@ -189,6 +189,15 @@ test("toMagpieError 优先采信响应头而不是 body 建议", () => {
   assert.equal(mapped.headers["retry-after"], "3")
 })
 
+test("toMagpieError 从纯文本限流提示中解析 Try again in N seconds", () => {
+  const body = { message: "You are sending requests faster than Free Code allows. Try again in 29 seconds." }
+  const mapped = toMagpieError(429, body, json({}, 429))
+  assert.equal(mapped.status, 429)
+  assert.equal(mapped.headers["retry-after"], "29")
+  const minutes = toMagpieError(429, { message: "Too many requests. Try again in 2 minutes." }, json({}, 429))
+  assert.equal(minutes.headers["retry-after"], "120")
+})
+
 test("toMagpieError inference 选项：鉴权类不写 x-magpie-sign-in（留给宿主自愈续期一次）", () => {
   const auth = toMagpieError(401, { code: "invalid_grant" }, json({}, 401), { inference: true })
   assert.equal(auth.status, 401)

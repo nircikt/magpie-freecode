@@ -33,7 +33,7 @@ export function cooldownForError(code, retryMs) {
   if (/daily_budget_exhausted/.test(c)) return { ms: retryMs > 0 ? retryMs : 3_600_000, modelScoped: false }
   if (/concurrency_exhausted|account_concurrency_limited|All runs are busy/i.test(c)) return { ms: 3_000, modelScoped: true }
   if (/rate_limited|risk_throttled|too_many_requests/.test(c)) return { ms: retryMs > 0 ? retryMs : 5_000, modelScoped: true }
-  if (/^http_429$/.test(c)) return { ms: retryMs > 0 ? retryMs : 5_000, modelScoped: true }
+  if (/^http_429$/.test(c)) return { ms: retryMs > 0 ? retryMs : 5_000, modelScoped: false }
   return null
 }
 

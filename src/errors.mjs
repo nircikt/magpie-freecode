@@ -93,6 +93,16 @@ function retryAfterMsOf(res, body, code) {
     const at = Date.parse(reset)
     if (Number.isFinite(at)) return Math.max(0, at - Date.now())
   }
+  for (const text of codesOf(body)) {
+    const m = /try again in (\d+(?:\.\d+)?)\s*(ms|milliseconds?|seconds?|secs?|s|minutes?|mins?|m)\b/i.exec(text)
+    if (m) {
+      const n = Number(m[1])
+      const unit = m[2].toLowerCase()
+      const mult = unit.startsWith("ms") || unit.startsWith("milli") ? 1
+        : unit.startsWith("m") ? 60_000 : 1000
+      return Math.round(n * mult)
+    }
+  }
   return 0
 }
 

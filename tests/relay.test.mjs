@@ -163,6 +163,31 @@ test("上游 429 保留业务码与 Retry-After，sign-in 为 kept", async () =>
   assert.equal(body.error.message, "slow down")
 })
 
+test("上游 429 纯文本提示 → 解析 29 秒并对整账号生效，避免切换模型继续撞限流", async () => {
+  _resetCooldowns()
+  let calls = 0
+  const relay = createRelay({
+    fetchImpl: async () => {
+      calls += 1
+      return new Response("You are sending requests faster than Free Code allows. Try again in 29 seconds.", {
+        status: 429, headers: { "content-type": "text/plain" },
+      })
+    },
+    getAuth: async () => ({ key: "tok-1", dpopJwk: jwk, uid: "u-1" }),
+    versionState: mkState(),
+    options: { cooldown: true },
+  })
+  const first = await relay(INFERENCE_URL, { method: "POST", body: JSON.stringify({ model: "free" }) })
+  assert.equal(first.status, 429)
+  assert.equal(first.headers.get("retry-after"), "29")
+  assert.equal((await first.json()).error.message, "You are sending requests faster than Free Code allows. Try again in 29 seconds.")
+  const second = await relay(INFERENCE_URL, { method: "POST", body: JSON.stringify({ model: "gemini-neon" }) })
+  assert.equal(second.status, 429)
+  assert.equal(second.headers.get("retry-after"), "29")
+  assert.equal(calls, 1, "账号级冷却生效，不继续打上游")
+  _resetCooldowns()
+})
+
 test("上游 403 风控/地区 → 403 kept，业务码与文案原样带出", async () => {
   for (const code of ["device_verification_required", "model_gateway_region_unavailable", "vpn_blocked"]) {
     const relay = mkRelay({ fetchImpl: async () => jsonRes({ code, message: `blocked: ${code}` }, 403) })
@@ -433,7 +458,7 @@ test("max_tokens 恰好等于上限、非法 JSON body 都不改写", async () =
 })
 
 test("MAX_CONCURRENCY 从 relay 再导出（与常量一致）", () => {
-  assert.equal(MAX_CONCURRENCY, 4)
+  assert.equal(MAX_CONCURRENCY, 2)
 })
 
 // ---------- cache_control 与模型冷却 ----------
