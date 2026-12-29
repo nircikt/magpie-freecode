@@ -18,6 +18,7 @@ const EXCHANGE_TIMEOUT_MS = 15_000
 const SUCCESS_TTL_MS = 30 * 60_000
 const FAIL_TTL_MS = 60_000
 const NO_CHECK_TTL_MS = 10 * 60_000
+const RATE_LIMIT_TTL_MS = 30_000
 const SUCCESS = new Set(["rsa", "ecc", "installation_verified"])
 const REPORTABLE = new Set(["unavailable", "permission_denied", "no_device", "timeout", "failed", "invalid_proof", "changed_key", "invalid_evidence", "invalid_ak", "unsupported_ek", "untrusted_ek"])
 
@@ -57,6 +58,7 @@ async function exchange(fetchImpl, { auth, versionState }, route, body, signal) 
   if (!res.ok) {
     const err = new Error(`device attestation ${route} failed: HTTP ${res.status}`)
     err.code = parsed?.error ?? `http_${res.status}`
+    err.status = res.status
     throw err
   }
   return parsed ?? {}
@@ -102,9 +104,9 @@ export async function ensureDeviceAttestation(fetchImpl, { auth, versionState },
   let table = states.get(fetchImpl)
   if (!table) { table = new Map(); states.set(fetchImpl, table) }
   let entry = table.get(key)
-  if (!entry) { entry = { at: 0, ok: false, noCheck: false, inflight: null }; table.set(key, entry) }
+  if (!entry) { entry = { at: 0, ok: false, noCheck: false, rateLimited: false, inflight: null }; table.set(key, entry) }
   const now = Date.now()
-  const ttl = entry.noCheck ? NO_CHECK_TTL_MS : entry.ok ? SUCCESS_TTL_MS : FAIL_TTL_MS
+  const ttl = entry.rateLimited ? RATE_LIMIT_TTL_MS : entry.noCheck ? NO_CHECK_TTL_MS : entry.ok ? SUCCESS_TTL_MS : FAIL_TTL_MS
   if (!force && entry.at && now - entry.at < ttl) return entry.ok
   if (entry.inflight) return entry.inflight
 
@@ -120,6 +122,7 @@ export async function ensureDeviceAttestation(fetchImpl, { auth, versionState },
         entry.at = Date.now()
         entry.ok = false
         entry.noCheck = true
+        entry.rateLimited = false
         return false
       }
       const timer = new AbortController()
@@ -152,6 +155,7 @@ export async function ensureDeviceAttestation(fetchImpl, { auth, versionState },
       entry.at = Date.now()
       entry.ok = SUCCESS.has(outcome)
       entry.noCheck = false
+      entry.rateLimited = false
       return entry.ok
     } catch (err) {
       debugLog("attestation", { code: err?.code ?? "error", message: String(err?.message ?? err).slice(0, 120), ms: Date.now() - started })
@@ -161,6 +165,7 @@ export async function ensureDeviceAttestation(fetchImpl, { auth, versionState },
       entry.at = Date.now()
       entry.ok = false
       entry.noCheck = false
+      entry.rateLimited = err?.status === 429
       return false
     }
   })().finally(() => { entry.inflight = null })

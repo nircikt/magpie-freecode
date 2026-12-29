@@ -81,3 +81,16 @@ test("ensureDeviceAttestation：poll 无 checkId 时返回 false 并缓存失败
   assert.equal(await ensureDeviceAttestation(fake, { auth, versionState: state() }, { force: true }), false)
   assert.equal(calls, 2)
 })
+
+test("ensureDeviceAttestation：poll 429 时限流退避，避免重复打上游", async () => {
+  let calls = 0
+  const fake = async () => {
+    calls += 1
+    return jsonRes({ error: "rate_limited" }, 429)
+  }
+  const auth = { key: "tok-rate", dpopJwk: jwk, uid: "u-rate" }
+  _resetAttestationCaches()
+  assert.equal(await ensureDeviceAttestation(fake, { auth, versionState: state() }), false)
+  assert.equal(await ensureDeviceAttestation(fake, { auth, versionState: state() }), false)
+  assert.equal(calls, 1)
+})
