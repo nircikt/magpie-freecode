@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { INFERENCE_URL, RELEASE_CHANNEL_URL, SESSION_PATH, USAGE_PATH } from "../src/constants.mjs"
 import { generateDpopJwk } from "../src/dpop.mjs"
 import { createRelay } from "../src/relay.mjs"
-import { activeCooldown, _resetCooldowns } from "../src/cooldown.mjs"
+import { activeCooldown, noteCooldown, _resetCooldowns, _persistNowForTest } from "../src/cooldown.mjs"
 import { debugEnabled, debugLog } from "../src/debug.mjs"
 import { createConcurrencyGate } from "../src/limits.mjs"
 import { signedFetch } from "../src/client.mjs"
@@ -157,6 +157,18 @@ test("普通 SSE（无 error 事件）不误记冷却", async () => {
   })
   await (await relay(INFERENCE_URL, { method: "POST", body: JSON.stringify({ model: "free" }) })).text()
   assert.equal(activeCooldown("u-sse-ok", "free"), 0)
+})
+
+test("账号级冷却落盘，跨模块实例（等价跨进程）仍可读取", async () => {
+  _resetCooldowns()
+  noteCooldown("u-persist", "free", 8000)
+  await _persistNowForTest()
+  // 用带 query 的动态导入拿一个全新模块实例，模拟新进程：内存态为空，只能读磁盘。
+  const fresh = await import(new URL("../src/cooldown.mjs", import.meta.url).href + "?persist=1")
+  const wait = fresh.activeCooldown("u-persist", "free")
+  assert.ok(wait > 0 && wait <= 8000, `跨实例应读到磁盘冷却（实际 ${wait}ms）`)
+  fresh._resetCooldowns()
+  _resetCooldowns()
 })
 
 // ---------- 自愈请求的单飞与缓存 ----------
