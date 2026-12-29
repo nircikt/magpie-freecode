@@ -311,7 +311,7 @@ test("refresh 终局（401 / invalid_grant）→ 抛 signIn=expired，让宿主�
   }
 })
 
-test("refresh 走账号锁：路径带 provider#uid，且账号已被别的流程换过 token 时不动", async () => {
+test("refresh 走宿主账号锁：传 provider id 由宿主映射到当前账号，锁内 token 已变则不动", async () => {
   const jwk = await generateDpopJwk()
   const locked = []
   const stored = { access: "at-other", refresh: "rt-other" }
@@ -322,7 +322,24 @@ test("refresh 走账号锁：路径带 provider#uid，且账号已被别的流�
   const result = await hooks.auth.refresh({ key: "at-old", refresh: "rt-mine", dpopJwk: jwk, uid: "u-42" }, {})
   assert.equal(result, stored, "账号记录里的 refresh 已变 → 直接返回存储值，不再续期")
   assert.equal(locked.length, 1, "续期必须串行化（一次性 refresh token 不能被并发消费）")
-  assert.match(JSON.stringify(locked[0]), new RegExp(`${PROVIDER}#u-42`), "锁键必须按账号（provider#uid）")})
+  assert.equal(locked[0]?.path?.id, PROVIDER, "锁键必须是 provider id，宿主 keyFor 会映射到当前账号 key；写 provider#uid 会另开一把锁")
+})
+
+test("宿主 auth.lock 是旧版 no-op stub（不执行 fn）时 refresh 仍能续期", async () => {
+  const jwk = await generateDpopJwk()
+  const hooks = await FreecodePlugin(
+    { client: { auth: { lock: async () => undefined } } },
+    {
+      fetch: async (url) => {
+        if (String(url) === TOKEN_PATH) return jsonRes({ access_token: "at-2", refresh_token: "rt-2", expires_in: 600 })
+        return jsonRes({})
+      },
+    },
+  )
+  const result = await hooks.auth.refresh({ key: "at-old", refresh: "rt-stub", dpopJwk: jwk, uid: "u-1" }, {})
+  assert.equal(result.access, "at-2")
+  assert.equal(result.refresh, "rt-2")
+})
 
 test("refresh 在锁内拿到同一 refresh token 时才真正续期", async () => {
   const jwk = await generateDpopJwk()

@@ -29,8 +29,14 @@ function notSignedIn() {
   })
 }
 
-function withLock(client, lockArg, fn) {
-  if (client?.auth?.lock) return client.auth.lock(lockArg, fn)
+function withLock(client, fn) {
+  if (client?.auth?.lock) {
+    let ran = false
+    return client.auth.lock({ path: { id: PROVIDER } }, async (stored) => {
+      ran = true
+      return fn(stored)
+    }).then((value) => ran ? value : fn(undefined))
+  }
   return fn(undefined)
 }
 
@@ -220,8 +226,9 @@ export const FreecodePlugin = async (input, options) => {
         if (!auth?.refresh) return
         const jwk = parseJwk(auth.dpopJwk)
         if (!jwk) return
-        const accountPath = `${PROVIDER}#${auth.uid ?? auth.accountId ?? "default"}`
-        return withLock(input?.client, { path: { id: accountPath } }, async (stored) => {
+        // 宿主 keyFor(PROVIDER) 会映射到当前账号的真实 account key，与宿主自身
+        // renewLocked 共用同一把跨进程续期锁；写 provider#uid 会另开一把锁导致抢锁与重复消费。
+        return withLock(input?.client, async (stored) => {
           if (stored?.refresh && auth.refresh && stored.refresh !== auth.refresh) return stored
           const token = auth.refresh
           const cached = replay.get(token)
