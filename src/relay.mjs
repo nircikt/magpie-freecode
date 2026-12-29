@@ -174,11 +174,12 @@ function withIdleWatchdog(res, controller, hooks = {}) {
   return new Response(stream, { status: res.status, statusText: res.statusText, headers: passthroughHeaders(res) })
 }
 
-export function createRelay({ fetchImpl, getAuth, versionState, options = {}, attest = ensureDeviceAttestation }) {
+export function createRelay({ fetchImpl, getAuth, versionState, options = {}, attest = ensureDeviceAttestation, send = null }) {
   const cacheControl = options.cacheControl === true
   const cooldownsOn = options.cooldown === true
   const gateLimit = Math.max(1, Math.floor(Number(options.maxConcurrency) || MAX_CONCURRENCY))
   const gate = options.concurrency === true ? createConcurrencyGate({ perAccount: gateLimit }) : null
+  const sendToUpstream = send || ((payload) => signedFetch(fetchImpl, payload))
 
   return async function relayFetch(input, init = {}) {
     const started = Date.now()
@@ -269,17 +270,17 @@ export function createRelay({ fetchImpl, getAuth, versionState, options = {}, at
       let attested = false
       let deviceRegistered = false
       while (attempt < 3) {
-        res = await signedFetch(fetchImpl, {
+        res = await sendToUpstream({
           auth, url, method: "POST", body, headers, versionState, signal: merged, onHeaders: onUpstreamHeaders,
         })
         observeResponseHeaders(res.headers)
-        if (res.status === 409 || res.status === 403) pre = await readErrorBody(res)
+        if (!send && (res.status === 409 || res.status === 403)) pre = await readErrorBody(res)
         const raw = pre ? [
           pre.code,
           typeof pre.error === "object" ? pre.error?.code : pre.error,
           pre.providerCode,
         ].filter(Boolean).join(" ") : ""
-        if ((res.status === 409 || res.status === 403) && !versionSynced &&
+        if (!send && (res.status === 409 || res.status === 403) && !versionSynced &&
           /client_update_required|app_update_required|desktop_client_required/.test(raw)) {
           const fresh = await syncVersion(fetchImpl).catch(() => null)
           if (fresh) {
@@ -292,7 +293,7 @@ export function createRelay({ fetchImpl, getAuth, versionState, options = {}, at
             continue
           }
         }
-        if (res.status === 403 && raw.includes("desktop_client_required") && !attested) {
+        if (!send && res.status === 403 && raw.includes("desktop_client_required") && !attested) {
           attested = true
           const ok = await attest(fetchImpl, { auth, versionState })
           if (ok) {
@@ -301,7 +302,7 @@ export function createRelay({ fetchImpl, getAuth, versionState, options = {}, at
             continue
           }
         }
-        if (res.status === 403 && raw.includes("device_verification_required") && !deviceRegistered) {
+        if (!send && res.status === 403 && raw.includes("device_verification_required") && !deviceRegistered) {
           deviceRegistered = true
           await registerDevice(fetchImpl, { auth, versionState }).catch(() => {})
           attempt += 1

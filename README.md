@@ -1,8 +1,8 @@
 # magpie-freecode
 
-把 [freecode.sh](https://freecode.sh) 的免费模型以 **DPoP 直连推理**方式接入 [magpie](https://usemagpie.ai)。
+把 [freecode.sh](https://freecode.sh) 的免费模型以 **DPoP 鉴权**方式接入 [magpie](https://usemagpie.ai)。
 
-这是一个从零编写的独立实现：OAuth 2.0 设备码登录 + RFC 9449 DPoP（ES256）自证 + 稳定设备指纹 + Anthropic Messages 上游直连，不依赖 freecode 桌面端的中继，也不走浏览器 workspace 的 16,000 字符文本桥。
+这是一个从零编写的独立实现：OAuth 2.0 设备码登录 + RFC 9449 DPoP（ES256）自证 + 稳定设备指纹 + Anthropic Messages 推理；也支持自动读取 FreeCode Desktop 登录态，并在桌面端运行时经其本机回环中继发起推理，以匹配桌面端完整的硬件与设备证明链路。全程不走浏览器 workspace 的 16,000 字符文本桥。
 
 ## 安装
 
@@ -19,7 +19,7 @@ magpie quota freecode
 
 | 项 | 说明 |
 |---|---|
-| 上游路线 | `POST https://api.freecode.sh/api/workspace/inference/v1/messages`（Anthropic Messages） |
+| 上游路线 | `POST https://api.freecode.sh/api/workspace/inference/v1/messages`（Anthropic Messages）；桌面端自动登录且本机中继在线时走 `http://127.0.0.1:<port>/v1/messages`，由桌面端代签并转发至同一上游 |
 | 协议声明 | `api.npm = "@ai-sdk/anthropic"`，宿主负责 OpenAI ↔ Anthropic 转译与 SSE 解析 |
 | 鉴权 | 设备码 OAuth + DPoP ES256 证明（`htm/htu/iat/jti/ath`，`htu` 去 query）；access 1 小时，refresh 一次性轮换并自动写回 |
 | 设备身份 | 每账号独立盐派生的稳定六段机器指纹与安装号；登录后自动调用 `get-session` 完成设备登记 |

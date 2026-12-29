@@ -20,6 +20,7 @@ import { createUsageReader } from "./src/usage.mjs"
 import { jsonError } from "./src/errors.mjs"
 import { desktopSessionAvailable, loadDesktopCredential } from "./src/desktop-credential.mjs"
 import { desktopMachineIdentity } from "./src/machine-identity.mjs"
+import { desktopRelayAlive, desktopRelayConfig, createDesktopRelaySender } from "./src/desktop-relay.mjs"
 import { _resetCooldowns, activeCooldown, noteCooldown } from "./src/cooldown.mjs"
 
 const VERSION = createRequire(import.meta.url)("./package.json").version
@@ -260,8 +261,20 @@ export const FreecodePlugin = async (input, options) => {
           headers: { "user-agent": `opencode/latest/${versionState.engineVersion}/cli` },
         }
         if (!tokenOf(auth) || !parseJwk(auth?.dpopJwk)) return { ...base, fetch: notSignedIn }
+        let send = null
+        const relayConfig = auth.desktop === true ? desktopRelayConfig() : null
+        if (relayConfig && await desktopRelayAlive(relayConfig, fetchImpl)) {
+          const relaySend = createDesktopRelaySender(relayConfig, fetchImpl)
+          send = async (payload) => {
+            const res = await relaySend(payload)
+            if (res.status !== 401) return res
+            const rotated = desktopRelayConfig()
+            if (!rotated || rotated.key === relayConfig.key || !await desktopRelayAlive(rotated, fetchImpl)) return res
+            return createDesktopRelaySender(rotated, fetchImpl)(payload)
+          }
+        }
         const relay = createRelay({
-          fetchImpl, getAuth: async () => parsedAuth(await getAuth()), versionState,
+          fetchImpl, getAuth: async () => parsedAuth(await getAuth()), versionState, send,
           options: { cacheControl, cooldown: true, concurrency: true, maxConcurrency },
         })
         return { ...base, fetch: relay }

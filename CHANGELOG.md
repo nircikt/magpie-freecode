@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.4
+
+- 修复「自动读取 FreeCode Desktop 登录态」后上游仍返回 `403 desktop_client_required`：检测到桌面端本机回环中继（读取 `~/.freecode/native/desktop/config/opencode/opencode.json` 的 `relayOrigin`/`relayKey`，仅允许 `127.0.0.1`/`::1`）且在线时，自动经该中继发起推理，由桌面端补齐 DPoP、硬件身份与设备证明；使用上游要求的 `ses_` 会话 ID，并支持桌面端重启后的中继密钥轮换。中继不可用时仍回退到插件直连 DPoP 路线。
+- 插件侧移除中继模式下的直连自愈重试，避免重复触发上游风控；新增 5 个单元测试与静态自检项。
+
 ## 0.2.3
 
 - 新增「自动读取 FreeCode Desktop 登录态」OAuth 登录方式（Windows）：读取桌面端 OSCrypt `v10` 加密会话（当前用户 DPAPI + AES-256-GCM），解析 `fcv3:` 容器里的 `refreshToken` / `dpopPrivateJwk`，续期后按标准 OAuth 形状交给宿主托管与自动续期；同时带出桌面端真实 `installationId` 与机器指纹（`src/desktop-credential.mjs`、`src/machine-identity.mjs`）。
