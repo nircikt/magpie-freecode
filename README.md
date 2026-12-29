@@ -70,9 +70,10 @@ npm run check     # manifest / 编码 / 契约自检
 
 ## 登录方式
 
-1. 设备码登录（默认）：终端/面板打印设备码与 `https://freecode.sh/activate?user_code=…` 链接。
-2. 浏览器 PKCE 回调：起 `127.0.0.1` 随机端口 loopback，`S256` 挑战，浏览器确认后自动取码换票。
-3. 粘贴凭据 JSON：`{ "access"|"refreshToken"|"refresh", "dpopJwk": {…}, "machineSeed"?: "…" }`，用于迁移或无浏览器环境。
+1. **自动读取 FreeCode Desktop 登录态（首选，仅 Windows）**：直接读取本机 `~/.freecode/native/desktop/session.json`（Chromium OSCrypt `v10`，由当前 Windows 用户的 DPAPI 解出密钥后 AES-256-GCM 解密），取 `refreshToken` / `dpopPrivateJwk` 续期成 magpie 可托管的 OAuth 凭据，并沿用桌面端真实 `installationId` 与机器身份。解密全程在当前用户进程内完成，凭据不落独立文件；若桌面端未登录或与桌面端不同 Windows 用户，会给出明确提示并可改用下列方式。
+2. 设备码登录：终端/面板打印设备码与 `https://freecode.sh/activate?user_code=…` 链接。
+3. 浏览器 PKCE 回调：起 `127.0.0.1` 随机端口 loopback，`S256` 挑战，浏览器确认后自动取码换票。
+4. 粘贴凭据 JSON：`{ "access"|"refreshToken"|"refresh", "dpopJwk": {…}, "machineSeed"?: "…" }`，用于迁移或无浏览器环境。
 
 
 ## 故障排查

@@ -98,7 +98,7 @@ export function identityHeaders(opts = {}) {
     "x-freecode-version": clientVersion,
     "x-freecode-platform": opts.platform ?? "",
     "x-freecode-architecture": opts.arch ?? "",
-    "x-freecode-device-label": "freecode-magpie",
+    "x-freecode-device-label": opts.deviceLabel ?? "freecode-magpie",
     "x-freecode-timezone": opts.timezone ?? "Asia/Shanghai",
     "x-freecode-installation": opts.installation ?? "",
     "x-freecode-surface": "desktop",

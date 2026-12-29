@@ -18,6 +18,8 @@ import { createRelay } from "./src/relay.mjs"
 import { createCatalog, markUnverified } from "./src/catalog.mjs"
 import { createUsageReader } from "./src/usage.mjs"
 import { jsonError } from "./src/errors.mjs"
+import { desktopSessionAvailable, loadDesktopCredential } from "./src/desktop-credential.mjs"
+import { desktopMachineIdentity } from "./src/machine-identity.mjs"
 import { _resetCooldowns, activeCooldown, noteCooldown } from "./src/cooldown.mjs"
 
 const VERSION = createRequire(import.meta.url)("./package.json").version
@@ -79,6 +81,11 @@ export const FreecodePlugin = async (input, options) => {
   const maxConcurrency = Number.isFinite(Number(opts.maxConcurrency)) && Number(opts.maxConcurrency) > 0
     ? Math.floor(Number(opts.maxConcurrency))
     : MAX_CONCURRENCY
+  const desktopImpl = opts.desktop ?? {
+    available: desktopSessionAvailable,
+    load: loadDesktopCredential,
+    machineIdentity: desktopMachineIdentity,
+  }
   machineId() // prewarm once at load, never block the request hot path (2500ms reg.exe)
   let versionSyncAt = 0
   const ensureVersion = async () => {
@@ -124,6 +131,45 @@ export const FreecodePlugin = async (input, options) => {
       refreshLead: REFRESH_LEAD_MS,
 
       methods: [
+        {
+          type: "oauth",
+          label: "自动读取 FreeCode Desktop 登录态",
+          async authorize() {
+            if (!desktopImpl.available()) {
+              return {
+                type: "failed",
+                error: "未检测到 FreeCode Desktop 登录态，请先在桌面端登录，或改用浏览器登录",
+              }
+            }
+            return {
+              method: "auto",
+              instructions: "检测到 FreeCode Desktop 登录态，正在自动读取并续期…",
+              callback: async (_code, cbOpts = {}) => {
+                try {
+                  const cred = await desktopImpl.load()
+                  const jwk = parseJwk(cred.dpopJwk)
+                  const fresh = await refreshAccessToken(fetchImpl, cred.refresh, jwk)
+                  const synced = await syncVersion(fetchImpl).catch(() => null)
+                  if (synced) {
+                    versionState.clientVersion = synced.clientVersion
+                    versionState.engineVersion = synced.engineVersion
+                    versionState.lastSyncAt = Date.now()
+                  }
+                  const record = makeRecord({ ...fresh, dpopJwk: jwk })
+                  record.desktop = true
+                  if (cred.installation) record.installation = cred.installation
+                  const machineIdentity = await desktopImpl.machineIdentity().catch(() => "")
+                  if (machineIdentity) record.machineIdentity = machineIdentity
+                  try { record.desktopTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone } catch { /* optional */ }
+                  await registerDevice(fetchImpl, { auth: record, versionState }).catch(() => null)
+                  return { ...record, type: "success" }
+                } catch (err) {
+                  return { type: "failed", error: String(err?.message ?? err).slice(0, 500) }
+                }
+              },
+            }
+          },
+        },
         {
           type: "oauth",
           label: "使用浏览器设备码登录 FreeCode",

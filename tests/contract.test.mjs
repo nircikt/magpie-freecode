@@ -54,14 +54,14 @@ test("auth 元信息：provider / refreshLead / maxConcurrency / icon / 登录�
   assert.equal(hooks.auth.icon, ICON)
   assert.equal(hooks.auth.icon, pkg.magpie.icon, "包图标与常量 ICON 必须同一份")
   assert.ok(hooks.auth.icon.startsWith("data:image/svg+xml;base64,"))
-  assert.equal(hooks.auth.methods.length, 3, "设备码 / PKCE 回调 / 凭据导入 三条登录路")
-  assert.deepEqual(hooks.auth.methods.map((m) => m.type), ["oauth", "oauth", "api"])
+  assert.equal(hooks.auth.methods.length, 4, "桌面端自动读取 / 设备码 / PKCE 回调 / 凭据导入 四条登录路")
+  assert.deepEqual(hooks.auth.methods.map((m) => m.type), ["oauth", "oauth", "oauth", "api"])
   for (const method of hooks.auth.methods) {
     assert.equal(typeof method.authorize, "function")
     assert.equal(typeof method.label, "string")
     assert.ok(method.label.length > 0)
   }
-  assert.ok(Array.isArray(hooks.auth.methods[2].prompts), "凭据导入走 prompts 表单")
+  assert.ok(Array.isArray(hooks.auth.methods[3].prompts), "凭据导入走 prompts 表单")
 })
 
 // ---------- config 静态模型 ----------
@@ -385,7 +385,7 @@ test("BUG#3 登录成功项：type 必须最后写，且带全 access/refresh/ex
     },
   })
 
-  const method = hooks.auth.methods[0]
+  const method = hooks.auth.methods[1]
   const started = await method.authorize({}, {})
   assert.equal(started.method, "auto")
   assert.equal(started.url, `https://freecode.sh/activate?user_code=UC-42&ref=${REFERRAL_CODE}`, "有 completeUri 就用它，并带邀请码")
@@ -423,7 +423,7 @@ test("登录失败项：callback 捕获异常返回 type=failed 而不抛出", a
       return jsonRes({ error: "access_denied" }, 400)
     },
   })
-  const started = await hooks.auth.methods[0].authorize({}, {})
+  const started = await hooks.auth.methods[1].authorize({}, {})
   const record = await started.callback("", {})
   assert.equal(record.type, "failed")
   assert.match(record.error, /access_denied/)

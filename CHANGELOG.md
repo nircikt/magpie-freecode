@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+
+- 新增「自动读取 FreeCode Desktop 登录态」OAuth 登录方式（Windows）：读取桌面端 OSCrypt `v10` 加密会话（当前用户 DPAPI + AES-256-GCM），解析 `fcv3:` 容器里的 `refreshToken` / `dpopPrivateJwk`，续期后按标准 OAuth 形状交给宿主托管与自动续期；同时带出桌面端真实 `installationId` 与机器指纹（`src/desktop-credential.mjs`、`src/machine-identity.mjs`）。
+- `deviceHeaders` 支持桌面凭据携带的真实 `installation`、`machineIdentity`、`deviceLabel` 与时区，其他登录方式仍沿用账号 seed 派生身份，避免既有账号指纹漂移。
+
 ## 0.2.2
 
 - 修复插件反复「退出登录」：续期锁改用宿主账号锁键，避免多个 magpie 进程同时续期抢锁、重复消费一次性 refresh token 导致上游拒绝并标记掉号。

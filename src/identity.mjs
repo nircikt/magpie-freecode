@@ -180,13 +180,20 @@ export function deviceHeaders(opts) {
   const auth = o.auth
   const salt = saltFor(auth)
   const id = identityOf(salt, seedOf(auth))
+  const install = typeof auth?.installation === "string" && /^h1_[a-f0-9]{64}$/.test(auth.installation)
+    ? auth.installation
+    : installationOf(salt)
+  const machineIdentity = typeof auth?.machineIdentity === "string" && auth.machineIdentity.length >= 64
+    ? auth.machineIdentity
+    : id.token
   return identityHeaders({
     versionState: o.versionState,
     platform: platform(),
     arch: arch(),
-    timezone: "Asia/Shanghai",
-    installation: installationOf(salt),
-    machineIdentity: id.token,
+    timezone: auth?.desktopTimezone ?? "Asia/Shanghai",
+    deviceLabel: auth?.desktop ? `Free Code on ${platform() === "win32" ? "Windows" : platform()}` : "freecode-magpie",
+    installation: install,
+    machineIdentity,
     conversationHeaders: conversationHeaders(o.conversation || ""),
   })
 }
