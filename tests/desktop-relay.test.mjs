@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import {
-  desktopRelayConfig, desktopRelayConversation, desktopRelayAlive, createDesktopRelaySender,
+  desktopRelayConfig, desktopRelayConversation, desktopRelayAlive, desktopRelayMatchesAuth, createDesktopRelaySender,
 } from "../src/desktop-relay.mjs"
 import { createRelay } from "../src/relay.mjs"
 import { generateDpopJwk } from "../src/dpop.mjs"
@@ -52,6 +52,14 @@ test("desktopRelayAlive 只接受 200，异常视为离线", async () => {
   assert.equal(await desktopRelayAlive(cfg, async () => new Response(null, { status: 401 })), false)
   assert.equal(await desktopRelayAlive(cfg, async () => { throw new Error("refused") }), false)
   assert.equal(await desktopRelayAlive(null, async () => new Response(null, { status: 200 })), false)
+})
+
+test("desktopRelayMatchesAuth 按 DPoP 公钥绑定桌面会话，缺公钥直接拒绝", async () => {
+  assert.equal(await desktopRelayMatchesAuth(null), false)
+  assert.equal(await desktopRelayMatchesAuth({ key: "tok" }), false)
+  assert.equal(await desktopRelayMatchesAuth({ desktop: true }), true)
+  const jwk = generateDpopJwk()
+  assert.equal(await desktopRelayMatchesAuth({ dpopJwk: jwk }), false)
 })
 
 test("createDesktopRelaySender 清除 DPoP/上游头并改用本地中继身份头", async () => {

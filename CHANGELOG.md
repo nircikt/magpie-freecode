@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- 修复装机后宿主持久化账号会丢弃插件自定义 `desktop` 标记、导致中继模式静默失效的问题：改为读取桌面端 `engine-owner.json` 的 `subject` 与账号 `uid` 比对（并保留 DPoP 公钥回退），在桌面端轮换 DPoP 密钥后仍能准确绑定本机中继。
+
 ## 0.2.4
 
 - 修复「自动读取 FreeCode Desktop 登录态」后上游仍返回 `403 desktop_client_required`：检测到桌面端本机回环中继（读取 `~/.freecode/native/desktop/config/opencode/opencode.json` 的 `relayOrigin`/`relayKey`，仅允许 `127.0.0.1`/`::1`）且在线时，自动经该中继发起推理，由桌面端补齐 DPoP、硬件身份与设备证明；使用上游要求的 `ses_` 会话 ID，并支持桌面端重启后的中继密钥轮换。中继不可用时仍回退到插件直连 DPoP 路线。

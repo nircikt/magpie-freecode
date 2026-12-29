@@ -4,9 +4,41 @@
 // official desktop client's own calls.
 
 import { createHash, randomBytes } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { desktopPaths, loadDesktopCredential } from "./desktop-credential.mjs"
+import { uidOf } from "./identity.mjs"
+
+const bindingCache = new Map()
+
+// Match the persisted magpie account to the desktop relay's account. The host persists
+// only standard OAuth fields, so custom markers like auth.desktop are lost; engine-owner.json
+// is the desktop's own binding of the local relay to signed-in account uid.
+export async function desktopRelayMatchesAuth(auth) {
+  if (!auth || typeof auth !== "object") return false
+  if (auth.desktop === true) return true
+  const root = process.env?.FREECODE_HOME || join(homedir(), ".freecode", "native", "desktop")
+  try {
+    const owner = JSON.parse(readFileSync(join(root, "engine-owner.json"), "utf8"))
+    const uid = uidOf(auth)
+    if (owner?.subject && uid && owner.subject === uid) return true
+  } catch { /* fall through to DPoP key binding */ }
+  const mine = auth.dpopJwk ?? auth.dpop
+  if (!mine?.x || !mine?.y) return false
+  try {
+    const paths = desktopPaths()
+    const st = statSync(paths.session)
+    const sig = `${st.mtimeMs}:${st.size}`
+    let cached = bindingCache.get(paths.session)
+    if (cached?.sig !== sig) {
+      const cred = await loadDesktopCredential({ paths })
+      cached = { sig, jwk: cred.dpopJwk }
+      bindingCache.set(paths.session, cached)
+    }
+    return cached.jwk?.x === mine.x && cached.jwk?.y === mine.y
+  } catch { return false }
+}
 
 const DROP_HEADERS = new Set([
   "authorization", "x-api-key", "dpop", "host", "connection", "content-length",
