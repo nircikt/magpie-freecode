@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { homedir, platform, arch, cpus, totalmem } from "node:os"
 import { identityHeaders } from "./opencode2.mjs"
+import { DEFAULT_CLIENT_VERSION } from "./constants.mjs"
 
 const SEP = String.fromCharCode(0)
 const b64u = (buf) => Buffer.from(buf).toString("base64url")
@@ -196,4 +197,25 @@ export function deviceHeaders(opts) {
     machineIdentity,
     conversationHeaders: conversationHeaders(o.conversation || ""),
   })
+}
+
+// OAuth（设备码 / PKCE）请求专用的桌面身份头：与桌面端 gle + installation + machine-identity 完全一致，
+// UA 用 FreeCode/<版本>（而非推理用的 opencode/...），让上游在签发令牌时把会话标记为桌面客户端。
+export function desktopIdentityHeaders(opts = {}) {
+  const clientVersion = String(opts.versionState?.clientVersion || DEFAULT_CLIENT_VERSION)
+  const os = platform()
+  const deviceLabel = os === "win32" ? "Free Code on Windows"
+    : os === "darwin" ? "Free Code on macOS"
+      : os === "linux" ? "Free Code on Linux"
+        : "Free Code"
+  return {
+    "user-agent": `FreeCode/${clientVersion}`,
+    "x-freecode-version": clientVersion,
+    "x-freecode-platform": os,
+    "x-freecode-architecture": arch(),
+    "x-freecode-device-label": deviceLabel,
+    "x-freecode-timezone": opts.timezone || "Asia/Shanghai",
+    "x-freecode-installation": opts.installation || "",
+    "x-freecode-machine-identity": opts.machineIdentity || "",
+  }
 }

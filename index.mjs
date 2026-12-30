@@ -9,7 +9,7 @@ import {
 } from "./src/constants.mjs"
 import { tokenOf } from "./src/client.mjs"
 import { generateDpopJwk, parseJwk } from "./src/dpop.mjs"
-import { identityOf, installationOf, saltFor, uidOf, machineId } from "./src/identity.mjs"
+import { identityOf, installationOf, saltFor, seedOf, uidOf, machineId, desktopIdentityHeaders } from "./src/identity.mjs"
 import {
   startDevice, pollDeviceToken, refreshAccessToken, registerDevice,
   syncVersion, versionSnapshot, sleep, startPkce, exchangePkceToken,
@@ -56,11 +56,15 @@ function importedRecord(value) {
   if (!access && !refresh) throw new Error("凭据缺少 access 或 refreshToken")
   const tokenRecord = { access, refresh: refresh ?? "", expires: Number(j.expires) || Date.now() + ACCESS_TTL_MS, dpopJwk }
   const id = j.uid ?? j.accountId ?? uidOf(tokenRecord)
-  return {
+  const record = {
     access, refresh: refresh ?? "", expires: tokenRecord.expires, dpopJwk,
     uid: id, accountId: id,
     machineSeed: typeof j.machineSeed === "string" && j.machineSeed.length >= 16 ? j.machineSeed : randomBytes(32).toString("hex"),
   }
+  if (typeof j.installation === "string" && /^h1_[a-f0-9]{64}$/.test(j.installation)) record.installation = j.installation
+  if (typeof j.machineIdentity === "string" && j.machineIdentity.length >= 64) record.machineIdentity = j.machineIdentity
+  if (typeof j.desktopTimezone === "string" && j.desktopTimezone.trim()) record.desktopTimezone = j.desktopTimezone.trim()
+  return record
 }
 
 // Imported credentials are stored by the host as {type:"api", key:"<json>"}.
@@ -104,15 +108,53 @@ export const FreecodePlugin = async (input, options) => {
   const usage = createUsageReader({ fetchImpl, versionState })
   const replay = new Map()
   const refreshing = new Map()
-  const makeRecord = (token) => ({
-    access: token.access,
-    refresh: token.refresh,
-    expires: token.expires,
-    dpopJwk: token.dpopJwk,
-    uid: uidOf(token),
-    accountId: uidOf(token),
-    machineSeed: randomBytes(32).toString("hex"),
-  })
+  const resolvedTimezone = () => {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch { return "" }
+  }
+  const validInstallation = (value) => typeof value === "string" && /^h1_[a-f0-9]{64}$/.test(value)
+  const resolveMachineIdentity = async (salt, seed) => {
+    const fromDesktop = await desktopImpl.machineIdentity().catch(() => "")
+    return typeof fromDesktop === "string" && fromDesktop ? fromDesktop : identityOf(salt, seed).token
+  }
+  const makeRecord = (token, identity = {}) => {
+    const record = {
+      access: token.access,
+      refresh: token.refresh,
+      expires: token.expires,
+      dpopJwk: token.dpopJwk,
+      uid: uidOf(token),
+      accountId: uidOf(token),
+      machineSeed: randomBytes(32).toString("hex"),
+    }
+    if (identity.installation) record.installation = identity.installation
+    if (identity.machineIdentity) record.machineIdentity = identity.machineIdentity
+    if (identity.timezone) record.desktopTimezone = identity.timezone
+    return record
+  }
+  // 复用已存凭据里的安装 ID / 机器指纹，旧记录缺失时按账号盐派生。
+  const identityHeadersFor = async (auth) => {
+    const salt = saltFor(auth)
+    const installation = validInstallation(auth?.installation) ? auth.installation : installationOf(salt)
+    const machineIdentity = typeof auth?.machineIdentity === "string" && auth.machineIdentity.length >= 64
+      ? auth.machineIdentity
+      : await resolveMachineIdentity(salt, seedOf(auth))
+    const timezone = auth?.desktopTimezone || resolvedTimezone()
+    return {
+      headers: desktopIdentityHeaders({ versionState, installation, machineIdentity, timezone }),
+      installation, machineIdentity, timezone,
+    }
+  }
+  // 设备码 / PKCE 登录时尚无令牌，用一次性安装盐生成身份并写入记录，后续 refresh 复用同一身份。
+  const freshLoginIdentity = async () => {
+    const salt = randomBytes(16).toString("hex")
+    const installation = installationOf(salt)
+    const machineIdentity = await resolveMachineIdentity(salt, seedOf(null))
+    const timezone = resolvedTimezone()
+    return {
+      headers: desktopIdentityHeaders({ versionState, installation, machineIdentity, timezone }),
+      installation, machineIdentity, timezone,
+    }
+  }
 
   return {
     config: async (cfg) => {
@@ -149,19 +191,20 @@ export const FreecodePlugin = async (input, options) => {
                 try {
                   const cred = await desktopImpl.load()
                   const jwk = parseJwk(cred.dpopJwk)
-                  const fresh = await refreshAccessToken(fetchImpl, cred.refresh, jwk)
+                  const salt = saltFor(cred)
+                  const installation = validInstallation(cred.installation) ? cred.installation : installationOf(salt)
+                  const machineIdentity = await resolveMachineIdentity(salt, seedOf(cred))
+                  const timezone = resolvedTimezone()
+                  const headers = desktopIdentityHeaders({ versionState, installation, machineIdentity, timezone })
+                  const fresh = await refreshAccessToken(fetchImpl, cred.refresh, jwk, { headers })
                   const synced = await syncVersion(fetchImpl).catch(() => null)
                   if (synced) {
                     versionState.clientVersion = synced.clientVersion
                     versionState.engineVersion = synced.engineVersion
                     versionState.lastSyncAt = Date.now()
                   }
-                  const record = makeRecord({ ...fresh, dpopJwk: jwk })
+                  const record = makeRecord({ ...fresh, dpopJwk: jwk }, { installation, machineIdentity, timezone })
                   record.desktop = true
-                  if (cred.installation) record.installation = cred.installation
-                  const machineIdentity = await desktopImpl.machineIdentity().catch(() => "")
-                  if (machineIdentity) record.machineIdentity = machineIdentity
-                  try { record.desktopTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone } catch { /* optional */ }
                   await registerDevice(fetchImpl, { auth: record, versionState }).catch(() => null)
                   return { ...record, type: "success" }
                 } catch (err) {
@@ -176,7 +219,8 @@ export const FreecodePlugin = async (input, options) => {
           label: "使用浏览器设备码登录 FreeCode",
           async authorize(_inputs, { signal } = {}) {
             ensureVersion()
-            const flow = startDevice(fetchImpl)
+            const ident = await freshLoginIdentity()
+            const flow = startDevice(fetchImpl, { headers: ident.headers })
             flow.catch(() => {})
             const quick = await Promise.race([
               flow.then((f) => f).catch(() => null),
@@ -193,8 +237,9 @@ export const FreecodePlugin = async (input, options) => {
                   const flowInfo = await flow
                   const token = await pollDeviceToken(fetchImpl, flowInfo, {
                     signal: cbOpts?.signal ?? signal,
+                    headers: ident.headers,
                   })
-                  const record = makeRecord(token)
+                  const record = makeRecord(token, ident)
                   await registerDevice(fetchImpl, { auth: record, versionState })
                   return { ...record, type: "success" }
                 } catch (err) {
@@ -210,6 +255,7 @@ export const FreecodePlugin = async (input, options) => {
           async authorize(_inputs, { signal } = {}) {
             ensureVersion()
             const flow = await startPkce()
+            const ident = await freshLoginIdentity()
             return {
               url: flow.url,
               method: "auto",
@@ -217,8 +263,8 @@ export const FreecodePlugin = async (input, options) => {
               callback: async (_code, cbOpts = {}) => {
                 try {
                   const code = await flow.waitCode(cbOpts?.signal ?? signal)
-                  const token = await exchangePkceToken(fetchImpl, flow, code)
-                  const record = makeRecord(token)
+                  const token = await exchangePkceToken(fetchImpl, flow, code, null, { headers: ident.headers })
+                  const record = makeRecord(token, ident)
                   await registerDevice(fetchImpl, { auth: record, versionState })
                   return { ...record, type: "success" }
                 } catch (err) {
@@ -296,7 +342,8 @@ export const FreecodePlugin = async (input, options) => {
           if (inflight) return inflight
           const work = (async () => {
             try {
-              const fresh = await refreshAccessToken(fetchImpl, token, jwk)
+              const ident = await identityHeadersFor(auth)
+              const fresh = await refreshAccessToken(fetchImpl, token, jwk, { headers: ident.headers })
               const result = { ...fresh }
               replay.set(token, { at: Date.now(), value: result })
               if (replay.size > 128) replay.delete(replay.keys().next().value)
@@ -333,7 +380,7 @@ export const FreecodePlugin = async (input, options) => {
     _internal: {
       PROVIDER, PROVIDER_NAME, VERSION, NPM, INFERENCE_URL,
       modelsForConfig, modelsForProvider, tokenOf, notSignedIn,
-      generateDpopJwk, identityOf, installationOf, saltFor, uidOf,
+      generateDpopJwk, identityOf, installationOf, saltFor, uidOf, desktopIdentityHeaders,
       startDevice, pollDeviceToken, refreshAccessToken, registerDevice, syncVersion,
       versionSnapshot,
       startPkce, exchangePkceToken, importedRecord, parsedAuth,

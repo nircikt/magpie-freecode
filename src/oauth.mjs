@@ -23,10 +23,10 @@ export const TERMINAL_DEVICE_ERRORS = new Set([
   "access_denied", "expired_token", "invalid_grant", "invalid_client", "unauthorized_client",
 ])
 
-export async function startDevice(fetchImpl) {
+export async function startDevice(fetchImpl, { headers } = {}) {
   const res = await fetchImpl(DEVICE_CODE_PATH, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: { ...(headers || {}), "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify({ client_id: CLIENT_ID, scope: SCOPE, resource: RESOURCE }),
   })
   const body = await readErrorBody(res)
@@ -44,10 +44,10 @@ export async function startDevice(fetchImpl) {
   }
 }
 
-async function tokenRequest(fetchImpl, params, jwk) {
+async function tokenRequest(fetchImpl, params, jwk, extraHeaders) {
   const headers = await dpopHeaders({
     jwk, method: "POST", url: TOKEN_PATH,
-    extra: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    extra: { ...(extraHeaders || {}), "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
   })
   const res = await fetchImpl(TOKEN_PATH, {
     method: "POST",
@@ -58,7 +58,7 @@ async function tokenRequest(fetchImpl, params, jwk) {
   return { status: res.status, body }
 }
 
-export async function pollDeviceToken(fetchImpl, flow, { jwk, signal } = {}) {
+export async function pollDeviceToken(fetchImpl, flow, { jwk, signal, headers } = {}) {
   const key = jwk || await generateDpopJwk()
   const deadline = Date.now() + Math.min(flow.expiresIn || DEVICE_POLL_DEADLINE_MS, DEVICE_POLL_DEADLINE_MS)
   let interval = Math.max(DEVICE_POLL_INTERVAL_MS, flow.interval || DEVICE_POLL_INTERVAL_MS)
@@ -68,7 +68,7 @@ export async function pollDeviceToken(fetchImpl, flow, { jwk, signal } = {}) {
     const { status, body } = await tokenRequest(fetchImpl, {
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
       device_code: flow.deviceCode,
-    }, key)
+    }, key, headers)
     if (status === 200 && body?.access_token) {
       return {
         access: body.access_token,
@@ -92,12 +92,12 @@ export async function pollDeviceToken(fetchImpl, flow, { jwk, signal } = {}) {
   throw new Error("设备授权超时，请重新登录")
 }
 
-export async function refreshAccessToken(fetchImpl, refresh, jwk) {
+export async function refreshAccessToken(fetchImpl, refresh, jwk, { headers } = {}) {
   if (!refresh || !jwk) throw new Error("缺少 refresh_token 或 DPoP 密钥")
   const { status, body } = await tokenRequest(fetchImpl, {
     grant_type: "refresh_token",
     refresh_token: refresh,
-  }, jwk)
+  }, jwk, headers)
   if (status !== 200 || !body?.access_token) {
     const err = new Error(`令牌续期失败：${body?.error ?? status}`)
     if (TERMINAL_DEVICE_ERRORS.has(String(body?.error)) || status === 401) err.signIn = "expired"
@@ -243,22 +243,35 @@ export function startPkce() {
         close: () => { try { server.close() } catch { /* already closed */ } },
         async waitCode(signal, ms = 5 * 60_000) {
           if (signal?.aborted) throw new DOMException("aborted", "AbortError")
-          const timer = sleep(ms, signal).then(() => { throw new Error("浏览器登录等待超时") })
-          return Promise.race([code, timer])
+          let timer
+          let onAbort
+          try {
+            return await Promise.race([
+              code,
+              new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error("浏览器登录等待超时")), ms)
+                onAbort = () => reject(new DOMException("aborted", "AbortError"))
+                signal?.addEventListener?.("abort", onAbort, { once: true })
+              }),
+            ])
+          } finally {
+            clearTimeout(timer)
+            signal?.removeEventListener?.("abort", onAbort)
+          }
         },
       })
     })
   })
 }
 
-export async function exchangePkceToken(fetchImpl, flow, codeValue, jwk) {
+export async function exchangePkceToken(fetchImpl, flow, codeValue, jwk, { headers } = {}) {
   const key = jwk || await generateDpopJwk()
   const { status, body } = await tokenRequest(fetchImpl, {
     grant_type: "authorization_code",
     code: codeValue,
     redirect_uri: flow.redirectUri,
     code_verifier: flow.verifier,
-  }, key)
+  }, key, headers)
   if (status !== 200 || !body?.access_token) {
     throw new Error(`PKCE 令牌交换失败：${body?.error ?? status}`)
   }

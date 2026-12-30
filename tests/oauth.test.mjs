@@ -399,6 +399,51 @@ test("PKCE：授权 URL 带 S256，本地 loopback 取码并交换令牌", async
   }
 })
 
+test("OAuth 各步骤透传调用方 headers，且保留 content-type / accept / DPoP", async () => {
+  const desktopHeaders = {
+    "user-agent": `FreeCode/${DEFAULT_CLIENT_VERSION}`,
+    "x-freecode-installation": "h1_" + "d".repeat(64),
+    "x-freecode-machine-identity": "mi-passthrough",
+  }
+  const calls = []
+  const fetchImpl = async (url, init = {}) => {
+    calls.push({ url: String(url), headers: init.headers })
+    if (String(url) === DEVICE_CODE_PATH) {
+      return jsonRes({
+        device_code: "dc-h", user_code: "U-H",
+        verification_uri: "https://freecode.sh/activate",
+        verification_uri_complete: "https://freecode.sh/activate?user_code=U-H",
+        interval: 2, expires_in: 300,
+      })
+    }
+    return jsonRes({ access_token: "at-h", refresh_token: "rt-h", expires_in: 300 })
+  }
+  const flow = await startDevice(fetchImpl, { headers: desktopHeaders })
+  await pollDeviceToken(fetchImpl, flow, { jwk: dpopJwk, headers: desktopHeaders })
+  await refreshAccessToken(fetchImpl, "rt-h", dpopJwk, { headers: desktopHeaders })
+  const pkceFlow = await startPkce()
+  try {
+    await exchangePkceToken(fetchImpl, pkceFlow, "code-h", dpopJwk, { headers: desktopHeaders })
+  } finally {
+    pkceFlow.close()
+  }
+  assert.equal(calls.length, 4)
+  for (const call of calls) {
+    assert.equal(call.headers["user-agent"], `FreeCode/${DEFAULT_CLIENT_VERSION}`)
+    assert.equal(call.headers["x-freecode-installation"], desktopHeaders["x-freecode-installation"])
+    assert.equal(call.headers["x-freecode-machine-identity"], "mi-passthrough")
+  }
+  for (const call of calls.slice(1)) {
+    assert.ok(call.headers.dpop, "令牌请求不能被调用方头挤掉 DPoP 签名")
+  }
+  assert.equal(calls[0].headers["content-type"], "application/json")
+  assert.equal(calls[0].headers.accept, "application/json")
+  for (const call of calls.slice(1)) {
+    assert.equal(call.headers["content-type"], "application/x-www-form-urlencoded")
+    assert.equal(call.headers.accept, "application/json")
+  }
+})
+
 test("PKCE：state 不匹配视为授权失败，不泄露异常码", async () => {
   const flow = await startPkce()
   try {

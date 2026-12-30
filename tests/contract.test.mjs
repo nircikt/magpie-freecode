@@ -9,7 +9,7 @@ import * as entry from "../index.mjs"
 import {
   INFERENCE_BASE, INFERENCE_URL, MODALITIES, MODELS_PATH, MODEL_DEFS, NPM, PROVIDER,
   PROVIDER_NAME, SESSION_PATH, TOKEN_PATH, DEVICE_CODE_PATH, RELEASE_CHANNEL_URL,
-  REFRESH_LEAD_MS, MAX_CONCURRENCY, ICON, API_ORIGIN, REFERRAL_CODE,
+  REFRESH_LEAD_MS, MAX_CONCURRENCY, ICON, API_ORIGIN, REFERRAL_CODE, DEFAULT_CLIENT_VERSION,
 } from "../src/constants.mjs"
 import { generateDpopJwk } from "../src/dpop.mjs"
 import { uidOf } from "../src/identity.mjs"
@@ -357,6 +357,65 @@ test("refresh 在锁内拿到同一 refresh token 时才真正续期", async () 
   assert.equal(result.refresh, "rt-2")
 })
 
+test("refresh 请求带 FreeCode 桌面身份头，并复用凭据里的 installation / machineIdentity / desktopTimezone", async () => {
+  const jwk = await generateDpopJwk()
+  const installation = "h1_" + "b".repeat(64)
+  const machineIdentity = "m".repeat(80)
+  const calls = []
+  const hooks = await FreecodePlugin({}, {
+    fetch: async (url, init = {}) => {
+      calls.push({ url: String(url), headers: init.headers })
+      if (String(url) === TOKEN_PATH) return jsonRes({ access_token: "at-r", refresh_token: "rt-r2", expires_in: 600 })
+      return jsonRes({})
+    },
+  })
+  const result = await hooks.auth.refresh(
+    { refresh: "rt-r1", dpopJwk: jwk, uid: "u-r", installation, machineIdentity, desktopTimezone: "Asia/Tokyo" }, {},
+  )
+  assert.equal(result.access, "at-r")
+  const tokenReq = calls.find((c) => c.url === TOKEN_PATH)
+  assert.ok(tokenReq, "续期必须打到 TOKEN_PATH")
+  assert.equal(tokenReq.headers["user-agent"], `FreeCode/${DEFAULT_CLIENT_VERSION}`)
+  assert.equal(tokenReq.headers["x-freecode-installation"], installation)
+  assert.equal(tokenReq.headers["x-freecode-machine-identity"], machineIdentity)
+  assert.equal(tokenReq.headers["x-freecode-timezone"], "Asia/Tokyo")
+})
+
+test("refresh 旧凭据缺 installation / machineIdentity 时仍续期并派生桌面身份头", async () => {
+  const jwk = await generateDpopJwk()
+  const calls = []
+  const hooks = await FreecodePlugin({}, {
+    fetch: async (url, init = {}) => {
+      calls.push({ url: String(url), headers: init.headers })
+      if (String(url) === TOKEN_PATH) return jsonRes({ access_token: "at-old2", refresh_token: "rt-old2", expires_in: 600 })
+      return jsonRes({})
+    },
+  })
+  const result = await hooks.auth.refresh({ refresh: "rt-old1", dpopJwk: jwk, uid: "u-old" }, {})
+  assert.equal(result.access, "at-old2")
+  const tokenReq = calls.find((c) => c.url === TOKEN_PATH)
+  assert.equal(tokenReq.headers["user-agent"], `FreeCode/${DEFAULT_CLIENT_VERSION}`)
+  assert.match(tokenReq.headers["x-freecode-installation"], /^h1_[a-f0-9]{64}$/)
+  assert.ok(tokenReq.headers["x-freecode-machine-identity"].length >= 64)
+})
+
+test("importedRecord 保留合法桌面身份字段，非法值丢弃", async () => {
+  const jwk = { kty: "EC", crv: "P-256", x: "x", y: "y", d: "d" }
+  const installation = "h1_" + "c".repeat(64)
+  const machineIdentity = "n".repeat(80)
+  const hooks = await FreecodePlugin({}, {})
+  const record = hooks._internal.importedRecord({
+    access: "at-import", refresh_token: "rt-import", dpopJwk: jwk,
+    installation, machineIdentity, desktopTimezone: "Asia/Singapore",
+    installation_bogus: "h1_short", machineIdentity_bogus: "short",
+  })
+  assert.equal(record.installation, installation)
+  assert.equal(record.machineIdentity, machineIdentity)
+  assert.equal(record.desktopTimezone, "Asia/Singapore")
+  assert.equal("installation_bogus" in record, false)
+  assert.equal("machineIdentity_bogus" in record, false)
+})
+
 // ---------- 登录成功项（BUG#3） ----------
 
 test("BUG#3 登录成功项：type 必须最后写，且带全 access/refresh/expires/dpopJwk/uid/accountId", async () => {
@@ -396,8 +455,11 @@ test("BUG#3 登录成功项：type 必须最后写，且带全 access/refresh/ex
   assert.equal(record.type, "success")
   assert.equal(Object.keys(record).at(-1), "type", "type 最后写，防止被宿主的 recordOf 覆盖")
   assert.deepEqual(Object.keys(record).sort(),
-    ["access", "accountId", "dpopJwk", "expires", "machineSeed", "refresh", "type", "uid"])
+    ["access", "accountId", "desktopTimezone", "dpopJwk", "expires", "installation", "machineIdentity", "machineSeed", "refresh", "type", "uid"])
   assert.match(record.machineSeed, /^[0-9a-f]{64}$/, "每账号独立随机设备种子，避免硬件/VPN 变化导致指纹漂移")
+  assert.match(record.installation, /^h1_[a-f0-9]{64}$/, "登录即固化安装 ID，后续续期复用同一身份")
+  assert.ok(record.machineIdentity.length >= 64, "登录即固化机器指纹，避免续期时指纹漂移")
+  assert.ok(typeof record.desktopTimezone === "string" && record.desktopTimezone, "记录桌面时区")
   assert.equal(record.access, access)
   assert.equal(record.refresh, "rt-login")
   assert.equal(typeof record.expires, "number")
@@ -407,10 +469,56 @@ test("BUG#3 登录成功项：type 必须最后写，且带全 access/refresh/ex
   assert.equal(record.uid, expectedUid)
   assert.equal(record.accountId, expectedUid, "accountId 与 uid 同源")
 
+  // 设备码与令牌请求必须带 FreeCode 桌面身份头，否则上游不把会话识别为桌面客户端
+  const device = calls.find((c) => c.url === DEVICE_CODE_PATH)
+  assert.ok(device, "登录必须先请求设备码")
+  assert.equal(device.init.headers["user-agent"], `FreeCode/${DEFAULT_CLIENT_VERSION}`, "设备码请求用 FreeCode UA")
+  assert.equal(device.init.headers["x-freecode-installation"], record.installation, "设备码请求带安装 ID")
+  const tokenReq = calls.find((c) => c.url === TOKEN_PATH && String(c.init.body).includes("device_code"))
+  assert.ok(tokenReq, "轮询令牌请求已发出")
+  assert.equal(tokenReq.init.headers["user-agent"], device.init.headers["user-agent"], "续期/换码请求复用同一桌面 UA")
+  assert.equal(tokenReq.init.headers["x-freecode-machine-identity"], record.machineIdentity, "换码请求带机器指纹")
+  assert.equal(tokenReq.init.headers["x-freecode-installation"], record.installation, "换码请求带安装 ID")
+  assert.ok(tokenReq.init.headers.dpop, "令牌请求仍带 DPoP 签名")
+
   // 设备登记必须带上刚拿到的 token
   const session = calls.find((c) => c.url === SESSION_PATH)
   assert.ok(session, "登录成功必须登记设备")
   assert.equal(session.init.headers.authorization, `DPoP ${access}`)
+})
+
+test("PKCE 登录项：换票带桌面身份头，并写入 installation/machineIdentity/desktopTimezone", async () => {
+  const calls = []
+  const hooks = await FreecodePlugin({ client: {} }, {
+    fetch: async (url, init = {}) => {
+      calls.push({ url: String(url), init })
+      switch (String(url)) {
+        case TOKEN_PATH:
+          return jsonRes({ access_token: "at-pkce-2", refresh_token: "rt-pkce-2", expires_in: 3600 })
+        case SESSION_PATH:
+          return jsonRes({ user: { id: "u-pkce" } })
+        case RELEASE_CHANNEL_URL:
+          return jsonRes({}, 404)
+        default:
+          throw new Error(`unexpected ${url}`)
+      }
+    },
+  })
+  const started = await hooks.auth.methods[2].authorize({}, {})
+  const u = new URL(started.url)
+  const cb = await fetch(`${u.searchParams.get("redirect_uri")}?code=pkce-code-1&state=${encodeURIComponent(u.searchParams.get("state"))}`)
+  assert.equal(cb.status, 200)
+  await cb.text()
+  const record = await started.callback("", {})
+  assert.equal(record.type, "success")
+  assert.match(record.installation, /^h1_[a-f0-9]{64}$/)
+  assert.ok(record.machineIdentity.length >= 64)
+  const tokenReq = calls.find((c) => c.url === TOKEN_PATH)
+  assert.ok(tokenReq, "PKCE 换票必须打到 TOKEN_PATH")
+  assert.equal(tokenReq.init.headers["user-agent"], `FreeCode/${DEFAULT_CLIENT_VERSION}`)
+  assert.equal(tokenReq.init.headers["x-freecode-installation"], record.installation)
+  assert.equal(tokenReq.init.headers["x-freecode-machine-identity"], record.machineIdentity)
+  assert.ok(tokenReq.init.headers.dpop)
 })
 
 test("登录失败项：callback 捕获异常返回 type=failed 而不抛出", async () => {

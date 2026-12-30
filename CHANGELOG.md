@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.11
+
+- 修复插件「已退出登录」：设备码创建、令牌轮询、PKCE 换票与 refresh 等全部 OAuth 请求统一带 FreeCode 桌面客户端身份头（`user-agent: FreeCode/<版本>` + `x-freecode-version/platform/architecture/device-label/timezone/installation/machine-identity`），让上游把会话识别为桌面客户端，避免续期后掉登录。
+- 登录成功时把 `installation`、`machineIdentity`、`desktopTimezone` 固化写入凭据，后续续期复用同一身份；旧凭据缺字段时按账号盐派生稳定身份；导入凭据 JSON 时保留这些字段的合法值。
+- 修复浏览器 PKCE 登录拿到授权码后未清除 5 分钟超时定时器、导致登录回调完成后进程被挂住的问题。
+
 ## 0.2.7
 
 - 修复 429 限流：从上游纯文本提示 `Try again in N seconds` 解析 `retry-after`，对账号级 `http_429` 应用整账号冷却（按上游要求等待，避免切模型继续撞限流），并将并发上限从 4 调到 2 以匹配 FreeCode 的 2 个并发槽位。
